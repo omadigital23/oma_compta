@@ -1,36 +1,32 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# OMA Compta — Sénégal
 
-## Getting Started
+Application Next.js pour un seul compte autorisé gérant plusieurs sociétés. Le dépôt ne contient ni données de démarrage ni identifiants. La démo précédente reste dans l’historique Git (a1eff94). Ses 25 pages dépendantes des données simulées, ses écrans de connexion et les trois fichiers mock-data ont été retirés. Les fonctions de paie, stocks, rapprochement et déclarations de cette maquette ne sont pas disponibles.
 
-First, run the development server:
+## Mise en ligne
 
-```bash
-npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
-```
+Le projet OMA Compta (Paris, kqgtpwphbeinefosszui) dispose déjà des deux tables de schema.sql et de la fonction oma-books. Ne pas réexécuter le schéma sur ce projet. Les paramètres publics sont dans lib/supabase-public.ts. Aucune clé secrète Supabase ni variable Vercel n’est nécessaire. Ne pas utiliser cette configuration de production pour une préproduction avec des données d’essai.
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+1. Le projet actuel impose un seul compte professionnel via single-account.sql. Le déclencheur refuse les inscriptions libres et associe automatiquement le compte créé par le processus d’activation administrateur à oma_access. Ce script est déjà appliqué. Sur une base distincte, remplacer __owner_email__ par l’adresse autorisée en minuscules avant exécution. Ne pas insérer de compte directement dans auth.users.
+2. La page locale temporaire transmet le mot de passe par HTTPS à oma-setup avec une preuve aléatoire conservée en mémoire. Cette fonction est limitée au premier compte et expire automatiquement. L’adresse est approuvée par l’administrateur, sans validation par mail. Ne pas relancer le script local seul, car une nouvelle activation nécessite une nouvelle empreinte serveur. Après activation, vérifier le compte et sa liaison, puis tester la connexion. Prévoir une procédure de récupération sécurisée.
+3. Vérifier les sauvegardes, la restauration et le quota. Prévoir un projet de test séparé et remplacer ses paramètres publics. La fonction Supabase valide le jeton avec Auth avant chaque lecture ou écriture, puis vérifie l’UUID dans oma_access. Le contrôle JWT historique de la passerelle est désactivé car la fonction gère elle-même cette authentification. Toute évolution de lib/books.ts nécessite de redéployer oma-books et de reconstruire Next.js. Pour la fonction, utiliser la configuration Deno fournie ou regrouper lib/books.ts avec index.ts en adaptant le chemin et en important npm:zod@4.4.3.
+4. Sur Vercel, déployer le dossier contenant package.json avec le préréglage Next.js. L’adresse prévue est https://oma-compta.vercel.app. L’ancien chemin /facturation/factures redirige vers l’accueil.
+5. Vérifier le refus d’un second compte, la création d’un dossier, les brouillons, la validation, le PDF A4, le paiement partiel et le solde sur un autre appareil en préproduction. Contrôler le refus des modifications concurrentes et la persistance après reconnexion. Ne pas créer de factures de test en production.
+## Utilisation
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+- Créer une société avec son NINEA, son adresse et son régime vérifié. Sélectionner ensuite le dossier dans le menu. Aucun partage entre comptes utilisateurs. Le compte autorisé accède à tous ses dossiers.
+- Factures → Nouvelle facture. Saisir les coordonnées du client, la date, l’échéance, les lignes et le taux applicable. Vérifier la référence d’exonération, le cas échéant. Une facture correspond à une nature de vente et un taux. La quantité admet trois décimales. La remise et le taux en admettent deux. Arrondi du net par ligne puis de la taxe sur le total, au franc le plus proche.
+- Enregistrer un brouillon avant de quitter la page. La validation attribue un numéro continu par société à partir de FA-000001. Ne pas reprendre une série existante sans migration. Ouvrir le numéro pour imprimer, enregistrer en PDF ou saisir un règlement. Les écritures découlent des pièces. Ne pas les ressaisir. Une extourne interne est possible avant paiement. Elle ne génère pas d’avoir fiscal.
+- Achats → Nouvel achat. Utiliser seulement la part de TVA déductible applicable. En absence de droit à déduction, saisir le coût TTC au taux zéro. Les immobilisations sont à enregistrer séparément au journal.
+- Comptabilité propose le journal, les soldes de période, le grand livre par compte et les écritures simples. Les comptes saisis manuellement doivent être vérifiés. Immobilisations calcule les dotations linéaires au prorata des jours réels sur la durée complète, pour exercices calendaires. Valider chaque dotation après le 31 décembre.
+- Les sessions restent en mémoire. Rechargement et inactivité de 30 minutes imposent une nouvelle connexion. Les modifications des autres appareils sont visibles à la prochaine connexion. En cas de conflit, conserver les renseignements non sauvegardés et se reconnecter.
+- Sociétés → Exporter tous les dossiers fournit une copie JSON confidentielle à protéger. Pas de restauration dans l’interface. Chaque modification insère une version complète et conserve les précédentes. Surveiller le stockage et le coût. Limite de 4 000 000 octets par version pour tous les dossiers réunis. Prévoir une migration vers des tables par pièce avant cette limite. La suppression ou le remplacement du compte nécessite une migration des données.
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+## Périmètre à valider avant exploitation
 
-## Learn More
+Pas de certification SYSCOHADA, de clôture, de liasse officielle, de gestion complète des avoirs, de retenues, de déclarations ni de transmission électronique à la DGID. Les comptes automatiques sont limités aux cas pris en charge. Faire valider par un professionnel sénégalais les régimes, taxes, modèles, séquences, écritures, obligations de conservation et modalités de facturation électronique applicables.
 
-To learn more about Next.js, take a look at the following resources:
+Références utiles : [AUDCIF](https://www.ohada.org/acte-uniforme-relatif-au-droit-comptable-et-a-linformation-financiere-audcif/), [CGI, édition 2019, art. 447](https://dgid-digitale.dgid.sn/storage/docs/CGI-2019.pdf#page=192), [loi de finances 2025, art. 25](https://budget.sec.gouv.sn/articles/fichiers/675c8a36-1820-41b4-87c6-466e0a2a028a.pdf#page=38), [sécurité Supabase](https://supabase.com/docs/guides/security/production-checklist).
 
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
+## Contrôles locaux
 
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
-
-## Deploy on Vercel
-
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
-
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+Utiliser Node 24 LTS, npm ci, npm test, npm run lint, npm run build et npm start. Les tests emploient des données isolées en mémoire et PostgreSQL PGlite. Ils ne contactent aucun projet distant. TypeScript reste sur la branche 6 compatible avec eslint-config-next 16.5.2.
