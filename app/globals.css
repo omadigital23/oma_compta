@@ -1,7 +1,7 @@
 @import "tailwindcss";
 :root {
-  --green: #087562;
-  --ink: #102e32;
+  --green: #1e40af;
+  --ink: #0f172a;
   --line: #dbe5e4;
 }
 body {
@@ -69,8 +69,8 @@ button:disabled {
 }
 .soft,
 .badge {
-  background: #e5f4ef;
-  color: #066451;
+  background: #eff6ff;
+  color: #1e40af;
 }
 .badge {
   font-size: 12px;
@@ -92,7 +92,7 @@ textarea {
 input:focus,
 select:focus,
 textarea:focus {
-  outline: 2px solid #56bda7;
+  outline: 2px solid #60a5fa;
 }
 label {
   display: grid;
@@ -124,7 +124,7 @@ section,
 .login article,
 aside {
   color: white;
-  background: #0b3436;
+  background: #0f172a;
 }
 .login article {
   padding: 8%;
@@ -134,7 +134,7 @@ aside {
   position: relative;
   isolation: isolate;
   overflow: hidden;
-  background: linear-gradient(145deg, #092e34, #0b5d50);
+  background: linear-gradient(145deg, #0b142a, #173e86);
 }
 .login article:after {
   content: "";
@@ -148,7 +148,7 @@ aside {
   background: repeating-radial-gradient(
     circle,
     transparent 0 21px,
-    #83e5bf44 22px 23px
+    #60a5fa44 22px 23px
   );
 }
 .login h1 {
@@ -158,12 +158,12 @@ aside {
   margin: 22px 0;
 }
 .login article p {
-  color: #c3e4d7;
+  color: #dbeafe;
   font-size: 17px;
   max-width: 340px;
 }
 .login small {
-  color: #a5e0cc;
+  color: #fbbf24;
 }
 .login form {
   border: none;
@@ -191,12 +191,88 @@ aside {
   font-weight: 700;
   letter-spacing: -0.7px;
 }
-.brand span {
-  padding: 8px;
-  border-radius: 11px;
-  background: #a5efd0;
-  color: #12433e;
+.mark {
+  display: inline-block;
+  width: 44px;
+  height: 44px;
+  background: white url("/sojif-mark.svg") center/94% no-repeat;
+  border-radius: 12px;
+  flex-shrink: 0;
+  print-color-adjust: exact;
 }
+.issuer,
+.logoOption {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.logoOption {
+  margin: 16px 0;
+}
+.logoOption input {
+  width: auto;
+}
+.address {
+  color: #dbeafe;
+  font-size: 14px;
+  line-height: 1.85;
+}
+.address a {
+  text-decoration: underline;
+}
+.login .mark,
+.issuer .mark {
+  height: 56px;
+  width: 56px;
+  border-radius: 15px;
+}
+.login .brand {
+  font-size: 26px;
+}
+.badge[data-state="En retard"] {
+  background: #fff1ed;
+  color: #a82e13;
+}
+.badge[data-state="Payée"] {
+  background: #daf8eb;
+  color: #065f46;
+}
+.badge[data-state="Partielle"],
+.badge[data-state="En attente"] {
+  background: #fff4d6;
+  color: #814506;
+}
+.badge[data-state="Annulée"],
+.badge[data-state="Brouillon"] {
+  background: #edf0f3;
+  color: #475569;
+}
+@media (max-width: 850px) {
+  .address {
+    margin-top: 16px;
+  }
+  .brand {
+    font-size: 17px;
+  }
+  .brand .mark {
+    height: 36px;
+    width: 36px;
+  }
+  aside > button:first-of-type {
+    position: static;
+    margin: 0;
+    padding: 5px 10px;
+  }
+  aside > button:last-child {
+    font-size: 12px;
+  }
+}
+@media (max-width: 380px) {
+  aside > button:last-child {
+    position: static;
+  }
+}
+
 .shell {
   display: grid;
   grid-template-columns: 238px minmax(0, 1fr);
@@ -209,9 +285,9 @@ aside {
   gap: 30px;
 }
 aside select {
-  background: #1c4748;
+  background: #1e3051;
   color: white;
-  border-color: #386061;
+  border-color: #405981;
 }
 nav {
   flex: 1;
@@ -227,7 +303,7 @@ aside button {
 aside .active,
 aside button:hover {
   color: white;
-  background: #21605b;
+  background: #1e40af;
 }
 .shell main {
   width: 100%;
@@ -265,11 +341,11 @@ aside button:hover {
   padding: 18px;
 }
 .stats > div:first-child {
-  background: #10514a;
+  background: #1e3a8a;
   color: white;
 }
 .stats > div:first-child p {
-  color: #beeadc;
+  color: #e0efff;
 }
 .stats strong {
   font-size: clamp(16px, 1.5vw, 24px);
@@ -284,7 +360,7 @@ aside button:hover {
 }
 .summary {
   text-align: right;
-  background: #eff7f5;
+  background: #f0f5ff;
   padding: 18px;
   border-radius: 10px;
   margin: 22px 0;

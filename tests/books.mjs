@@ -2,7 +2,14 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { PGlite } from "@electric-sql/pglite";
-import { apply, balance, journal, totals, schedule } from "../lib/books.ts";
+import {
+  apply,
+  balance,
+  journal,
+  totals,
+  schedule,
+  status,
+} from "../lib/books.ts";
 const date = "2025-01-01";
 const issuer = {
   name: "Test",
@@ -142,4 +149,74 @@ test("PostgreSQL : accès privé, historique et concurrence", async () => {
   } finally {
     await db.close();
   }
+});
+test("Cycle de vente, statut à échéance et correction du règlement", () => {
+  const draft = run(start, { ...issue, issue: false });
+  assert.deepEqual(run(draft, { type: "discard", id: "1" }), start);
+  assert.throws(() => run(sale, { type: "discard", id: "1" }));
+  assert.throws(() => run(sale, { type: "removeEmpty" }));
+  assert.deepEqual(run(start, { type: "removeEmpty" }), []);
+  const pay = { type: "pay", id: "1", account: "521", date, value: 500 };
+  const partial = run(sale, pay);
+  assert.equal(status(draft[0].docs[0], date), "Brouillon");
+  assert.equal(status(sale[0].docs[0], date), "En attente");
+  assert.equal(status(partial[0].docs[0], date), "Partielle");
+  assert.equal(status(partial[0].docs[0], "2025-01-02"), "En retard");
+  assert.throws(() => run(partial, pay));
+  const duplicate = run(partial, { ...pay, confirmRepeat: true });
+  const undo = { type: "reversePayment", id: "1", index: 1, reason: "Doublon" };
+  const fix = run(duplicate, undo);
+  assert.throws(() => run(fix, undo));
+  assert.equal(totals(fix[0].docs[0]).left, 1093);
+  const full = run(fix, { ...pay, value: 1093 });
+  assert.equal(status(full[0].docs[0], date), "Payée");
+  assert.equal(balance(journal(full[0])).find((x) => x.code === "411").net, 0);
+});
+test("Correction manuelle et protection des dotations", () => {
+  const entry = {
+    type: "entry",
+    entry: { debit: "571", credit: "521", value: 8500, date, label: "Retrait" },
+  };
+  const correction = { type: "reverseEntry", index: 0, reason: "Erreur" };
+  const corrected = run(run(start, entry), correction);
+  assert.ok(balance(journal(corrected[0])).every((x) => x.net === 0));
+  assert.throws(() => run(corrected, correction));
+  const item = {
+    type: "asset",
+    asset: {
+      value: 50000,
+      account: "244",
+      date: "2023-01-01",
+      name: "Matériel",
+      years: 3,
+      residual: 0,
+      posted: [],
+    },
+  };
+  const updated = run(run(start, item), {
+    ...item,
+    index: 0,
+    asset: { ...item.asset, years: 4 },
+  });
+  assert.equal(updated[0].assets[0].years, 4);
+  assert.deepEqual(run(updated, { type: "removeAsset", index: 0 }), start);
+  const locked = run(updated, { type: "post", year: 2023, index: 0 });
+  assert.throws(() => run(locked, { type: "removeAsset", index: 0 }));
+  assert.throws(() => run(locked, { ...item, index: 0 }));
+});
+test("Référence fournisseur normalisée et identité figée", () => {
+  const buy = {
+    ...issue,
+    doc: { ...doc, account: "601", purchase: true, supplierRef: " A-02 " },
+  };
+  const state = run(start, buy);
+  assert.throws(() =>
+    run(state, { ...buy, doc: { ...buy.doc, id: "2", supplierRef: "a-02" } }),
+  );
+  const changed = run(state, {
+    type: "edit",
+    profile: { ...issuer, name: "Autre", sojif: true },
+  });
+  assert.equal(changed[0].docs[0].issuer.name, issuer.name);
+  assert.equal(changed[0].docs[0].issuer.sojif, undefined);
 });

@@ -42,9 +42,13 @@ export function Table({
   );
 }
 export function Assets({ c, save }: { c: Company; save: Save }) {
+  const [editing, setEditing] = useState<number>();
+  const item = editing === undefined ? undefined : c.assets[editing];
   return (
     <>
       <form
+        key={editing ?? "new"}
+        id="asset-form"
         onSubmit={async (e) => {
           e.preventDefault();
           const form = e.currentTarget,
@@ -52,6 +56,7 @@ export function Assets({ c, save }: { c: Company; save: Save }) {
           if (
             await save({
               type: "asset",
+              index: editing,
               asset: {
                 name: String(f.get("name")),
                 account: f.get("account") as Asset["account"],
@@ -62,8 +67,10 @@ export function Assets({ c, save }: { c: Company; save: Save }) {
                 posted: [],
               },
             })
-          )
+          ) {
             form.reset();
+            setEditing(undefined);
+          }
         }}
       >
         <h2>Amortissement linéaire</h2>
@@ -74,11 +81,11 @@ export function Assets({ c, save }: { c: Company; save: Save }) {
         <div className="grid2">
           <label>
             Bien
-            <input required name="name" />
+            <input required name="name" defaultValue={item?.name} />
           </label>
           <label>
             Catégorie
-            <select name="account">
+            <select name="account" defaultValue={item?.account}>
               <option value="244">244 · Matériel de bureau</option>
               <option value="245">245 · Transport</option>
               <option value="231">231 · Bâtiment</option>
@@ -90,13 +97,20 @@ export function Assets({ c, save }: { c: Company; save: Save }) {
               required
               type="date"
               name="date"
+              defaultValue={item?.date}
               min="1900-01-01"
               max={today()}
             />
           </label>
           <label>
             Coût d’entrée
-            <input required type="number" min="1" name="value" />
+            <input
+              required
+              type="number"
+              min="1"
+              name="value"
+              defaultValue={item?.value}
+            />
           </label>
           <label>
             Valeur résiduelle
@@ -104,20 +118,62 @@ export function Assets({ c, save }: { c: Company; save: Save }) {
               required
               type="number"
               min="0"
-              defaultValue="0"
+              defaultValue={item?.residual ?? 0}
               name="residual"
             />
           </label>
           <label>
             Durée en années
-            <input required type="number" min="1" max="80" name="years" />
+            <input
+              required
+              type="number"
+              min="1"
+              max="80"
+              name="years"
+              defaultValue={item?.years}
+            />
           </label>
         </div>
-        <button>Créer le tableau</button>
+        <button>{item ? "Mettre à jour" : "Créer le tableau"}</button>
+        {item && (
+          <button
+            type="button"
+            className="soft"
+            onClick={() => setEditing(undefined)}
+          >
+            Annuler
+          </button>
+        )}
       </form>
       {c.assets.map((a, index) => (
         <section key={index}>
           <h2>{a.name}</h2>
+          {!a.posted.length && editing === undefined && (
+            <div className="bar hide">
+              <button
+                className="soft"
+                onClick={() => {
+                  setEditing(index);
+                  window.scrollTo(0, 0);
+                }}
+              >
+                Modifier
+              </button>
+              <button
+                className="soft"
+                onClick={() => {
+                  if (
+                    confirm(
+                      "Supprimer ce tableau sans dotation comptabilisée ?",
+                    )
+                  )
+                    void save({ type: "removeAsset", index });
+                }}
+              >
+                Supprimer
+              </button>
+            </div>
+          )}
           <p>
             {fr(a.date)} · {money(a.value)} · {a.years} ans
           </p>
@@ -136,7 +192,9 @@ export function Assets({ c, save }: { c: Company; save: Save }) {
               money(r.book),
               a.posted.includes(r.year) ? (
                 "Validée"
-              ) : r.year + "-12-31" <= today() && r.value ? (
+              ) : editing === undefined &&
+                r.year + "-12-31" <= today() &&
+                r.value ? (
                 <button
                   onClick={() => save({ type: "post", index, year: r.year })}
                 >
@@ -222,6 +280,35 @@ export function Reports({ c, save }: { c: Company; save: Save }) {
           </div>
         </form>
       </details>
+      {!!c.entries.length && (
+        <details className="hide">
+          <summary>Corriger une écriture manuelle</summary>
+          <Table
+            headers={["Date", "Libellé", "Montant", "Correction"]}
+            rows={c.entries.map((e, index) => [
+              fr(e.date),
+              e.label,
+              money(e.value),
+              e.reversal ? (
+                "Extournée le " + fr(e.reversal.date)
+              ) : (
+                <button
+                  key={index}
+                  onClick={() => {
+                    const reason = prompt(
+                      "Motif de l’extourne à la date du jour",
+                    );
+                    if (reason?.trim())
+                      void save({ type: "reverseEntry", reason, index });
+                  }}
+                >
+                  Extourner
+                </button>
+              ),
+            ])}
+          />
+        </details>
+      )}
       <div className="grid2">
         <label>
           Du

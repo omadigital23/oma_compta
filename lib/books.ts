@@ -9,6 +9,7 @@ export const profile = z.object({
   ninea: required,
   rccm: z.string(),
   contact: z.string(),
+  sojif: z.boolean().optional(),
   regime: z.enum(["TVA", "CGU", "Sans TVA"]),
 });
 const party = z.object({
@@ -35,7 +36,14 @@ const document = z.object({
   rate: z.number().min(0).max(100),
   note: z.string(),
   account,
-  payments: z.array(z.object({ date, account, value: amount.positive() })),
+  payments: z.array(
+    z.object({
+      date,
+      account,
+      value: amount.positive(),
+      reversal: z.object({ date, reason: required }).optional(),
+    }),
+  ),
   voidDate: date.optional(),
   voidReason: z.string().optional(),
 });
@@ -59,7 +67,11 @@ export const company = z.object({
   profile,
   docs: z.array(document),
   assets: z.array(asset),
-  entries: z.array(operation),
+  entries: z.array(
+    operation.extend({
+      reversal: z.object({ date, reason: required }).optional(),
+    }),
+  ),
 });
 
 export type Company = z.infer<typeof company>;
@@ -85,7 +97,7 @@ export function totals(d: Doc) {
       (BigInt(ht) * BigInt(Math.round(d.rate * 100)) + 5000n) / 10000n,
     );
   const gross = ht + tax,
-    paid = sum(d.payments.map((p) => p.value));
+    paid = sum(d.payments.filter((p) => !p.reversal).map((p) => p.value));
   return { ht, tax, gross, paid, left: d.voidDate ? 0 : gross - paid };
 }
 export function schedule(a: Asset) {
@@ -148,6 +160,15 @@ export function validate(c: Company) {
 }
 export function journal(c: Company) {
   const rows = [...c.entries];
+  for (const e of c.entries)
+    if (e.reversal)
+      rows.push({
+        date: e.reversal.date,
+        label: "Extourne · " + e.label + " · " + e.reversal.reason,
+        debit: e.credit,
+        credit: e.debit,
+        value: e.value,
+      });
   for (const d of c.docs) {
     if (!d.number) continue;
     const { ht, tax } = totals(d),
@@ -171,7 +192,7 @@ export function journal(c: Company) {
       pair("411", d.account, ht);
       if (tax) pair("411", d.account === "701" ? "4431" : "4432", tax);
     }
-    for (const p of d.payments)
+    for (const p of d.payments) {
       rows.push({
         date: p.date,
         label: "Règlement " + label,
@@ -179,6 +200,15 @@ export function journal(c: Company) {
         debit: buy ? "401" : p.account,
         credit: buy ? p.account : "411",
       });
+      if (p.reversal)
+        rows.push({
+          date: p.reversal.date,
+          label: "Extourne règlement " + label + " · " + p.reversal.reason,
+          value: p.value,
+          debit: buy ? p.account : "411",
+          credit: buy ? "401" : p.account,
+        });
+    }
   }
   for (const a of c.assets)
     for (const r of schedule(a))
@@ -206,11 +236,26 @@ export function balance(rows: ReturnType<typeof journal>) {
     });
 }
 export const action = z.discriminatedUnion("type", [
+  z.object({ type: z.literal("discard"), id: required }),
+  z.object({ type: z.literal("removeEmpty") }),
+  z.object({
+    type: z.literal("reversePayment"),
+    id: required,
+    index: z.int().nonnegative(),
+    reason: required,
+  }),
+  z.object({
+    type: z.literal("reverseEntry"),
+    index: z.int().nonnegative(),
+    reason: required,
+  }),
+  z.object({ type: z.literal("removeAsset"), index: z.int().nonnegative() }),
   z.object({ type: z.literal("create"), profile }),
   z.object({ type: z.literal("edit"), profile }),
   z.object({ type: z.literal("save"), doc: document, issue: z.boolean() }),
   z.object({
     type: z.literal("pay"),
+    confirmRepeat: z.boolean().optional(),
     id: required,
     date,
     value: amount.positive(),
@@ -218,10 +263,15 @@ export const action = z.discriminatedUnion("type", [
   }),
   z.object({ type: z.literal("void"), id: required, date, reason: required }),
   z.object({ type: z.literal("entry"), entry: operation }),
-  z.object({ type: z.literal("asset"), asset }),
+  z.object({
+    type: z.literal("asset"),
+    index: z.int().nonnegative().optional(),
+    asset,
+  }),
   z.object({ type: z.literal("post"), index: z.int(), year: z.int() }),
 ]);
 export type Action = z.infer<typeof action>;
+const normalize = (s: string) => s.trim().toLowerCase().replace(/\s+/g, " ");
 export function apply(
   companies: Company[],
   index: number,
@@ -254,6 +304,36 @@ export function apply(
   }
   const c = result[index];
   if (!c) throw Error("Dossier absent.");
+
+  if (a.type === "discard") {
+    const pos = c.docs.findIndex((d) => d.id === a.id);
+    if (pos < 0 || c.docs[pos].number)
+      throw Error("Seul un brouillon peut être supprimé.");
+    c.docs.splice(pos, 1);
+  }
+  if (a.type === "removeEmpty") {
+    if (c.docs.length || c.assets.length || c.entries.length)
+      throw Error("Seul un dossier vide peut être supprimé.");
+    result.splice(index, 1);
+    return result;
+  }
+  if (a.type === "reversePayment") {
+    const d = c.docs.find((x) => x.id === a.id),
+      p = d?.payments[a.index];
+    if (!d?.number || d.voidDate || !p || p.reversal)
+      throw Error("Règlement indisponible.");
+    p.reversal = { date: today, reason: a.reason };
+  }
+  if (a.type === "reverseEntry") {
+    const e = c.entries[a.index];
+    if (!e || e.reversal) throw Error("Écriture indisponible.");
+    e.reversal = { date: today, reason: a.reason };
+  }
+  if (a.type === "removeAsset") {
+    if (!c.assets[a.index] || c.assets[a.index].posted.length)
+      throw Error("Immobilisation déjà comptabilisée ou introuvable.");
+    c.assets.splice(a.index, 1);
+  }
   if (a.type === "save") {
     const d = a.doc;
     const old = c.docs.findIndex((x) => x.id === d.id);
@@ -264,6 +344,11 @@ export function apply(
       ).includes(d.account)
     )
       throw Error("Compte incorrect.");
+    if (old >= 0 && c.docs[old].purchase !== d.purchase)
+      throw Error("Nature de pièce incompatible.");
+    d.supplierRef = d.purchase ? d.supplierRef.trim() : "";
+    if (d.lines.some((l) => l.price <= 0))
+      throw Error("Saisissez un prix positif pour chaque ligne.");
     d.issuer = c.profile;
     d.payments = [];
     delete d.voidDate;
@@ -280,8 +365,11 @@ export function apply(
           (x) =>
             x.id !== d.id &&
             x.purchase &&
-            x.party.name.toLowerCase() === d.party.name.toLowerCase() &&
-            x.supplierRef === d.supplierRef,
+            !x.voidDate &&
+            (normalize(x.party.name) === normalize(d.party.name) ||
+              (!!d.party.ninea.trim() &&
+                normalize(x.party.ninea) === normalize(d.party.ninea))) &&
+            normalize(x.supplierRef) === normalize(d.supplierRef),
         ))
     )
       throw Error("Référence fournisseur absente ou déjà enregistrée.");
@@ -300,11 +388,28 @@ export function apply(
   }
   if (a.type === "pay" || a.type === "void") {
     const d = c.docs.find((x) => x.id === a.id);
-    if (!d?.number || d.voidDate || a.date > today)
+    if (
+      !d?.number ||
+      d.voidDate ||
+      a.date > today ||
+      (a.type === "void" &&
+        d.payments.some((p) => p.reversal && p.reversal.date > a.date))
+    )
       throw Error("Opération impossible.");
-    if (a.type === "pay")
+    if (a.type === "pay") {
+      if (
+        !a.confirmRepeat &&
+        d.payments.some(
+          (p) =>
+            !p.reversal &&
+            p.date === a.date &&
+            p.account === a.account &&
+            p.value === a.value,
+        )
+      )
+        throw Error("Règlement identique déjà enregistré. Vérifiez la pièce.");
       d.payments.push({ date: a.date, value: a.value, account: a.account });
-    else {
+    } else {
       d.voidDate = a.date;
       d.voidReason = a.reason;
     }
@@ -318,7 +423,15 @@ export function apply(
     (a.asset.date > today || a.asset.date < "1900-01-01")
   )
     throw Error("Date de mise en service incorrecte.");
-  if (a.type === "asset") c.assets.push({ ...a.asset, posted: [] });
+  if (a.type === "asset") {
+    const item = { ...a.asset, posted: [] };
+    if (a.index === undefined) c.assets.push(item);
+    else {
+      if (!c.assets[a.index] || c.assets[a.index].posted.length)
+        throw Error("Tableau déjà comptabilisé ou introuvable.");
+      c.assets[a.index] = item;
+    }
+  }
   if (a.type === "post") {
     const item = c.assets[a.index];
     if (
@@ -332,4 +445,19 @@ export function apply(
   }
   validate(c);
   return result;
+}
+
+export function status(d: Doc, day: string) {
+  const t = totals(d);
+  return !d.number
+    ? "Brouillon"
+    : d.voidDate
+      ? "Annulée"
+      : !t.left
+        ? "Payée"
+        : d.due < day
+          ? "En retard"
+          : t.paid
+            ? "Partielle"
+            : "En attente";
 }

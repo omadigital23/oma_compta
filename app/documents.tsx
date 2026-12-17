@@ -1,3 +1,4 @@
+import Image from "next/image";
 import { useState } from "react";
 import { net, totals, type Action, type Company, type Doc } from "@/lib/books";
 export const money = (v: number) => v.toLocaleString("fr-FR") + " F CFA";
@@ -23,11 +24,13 @@ export function fresh(c: Company, purchase: boolean): Doc {
   };
 }
 export function Editor({
+  existing,
   initial,
   c,
   save,
   close,
 }: {
+  existing: boolean;
   initial: Doc;
   c: Company;
   save: Save;
@@ -68,8 +71,24 @@ export function Editor({
       }}
     >
       <div className="bar">
-        <h2>{d.purchase ? "Facture fournisseur" : "Nouvelle facture"}</h2>
-        <button type="button" className="soft" onClick={close}>
+        <h2>
+          {existing
+            ? "Modifier le brouillon"
+            : d.purchase
+              ? "Facture fournisseur"
+              : "Nouvelle facture"}
+        </h2>
+        <button
+          type="button"
+          className="soft"
+          onClick={() => {
+            if (
+              JSON.stringify(initial) === JSON.stringify(d) ||
+              confirm("Quitter sans enregistrer les changements ?")
+            )
+              close();
+          }}
+        >
           Retour
         </button>
       </div>
@@ -84,8 +103,12 @@ export function Editor({
               change({
                 party: parties.find((p) => p.name === e.target.value) ?? {
                   name: e.target.value,
-                  address: "",
-                  ninea: "",
+                  address: parties.some((p) => p.name === d.party.name)
+                    ? ""
+                    : d.party.address,
+                  ninea: parties.some((p) => p.name === d.party.name)
+                    ? ""
+                    : d.party.ninea,
                 },
               })
             }
@@ -188,9 +211,9 @@ export function Editor({
                 ][j]
               }
               <input
-                required={j === 0 || j === 1}
+                required={j !== 3}
                 type={j ? "number" : "text"}
-                min={j === 1 ? 0.001 : 0}
+                min={j === 1 ? 0.001 : j === 2 ? 1 : 0}
                 max={j === 3 ? 100 : j === 1 ? 1000000 : 1000000000000}
                 step={j === 1 ? 0.001 : j === 3 ? 0.01 : 1}
                 value={j && l[k] === 0 ? "" : l[k]}
@@ -261,22 +284,40 @@ export function Editor({
         <h2>Total {money(gross)}</h2>
       </div>
       <div className="bar">
-        <button className="soft">Sauver le brouillon</button>
+        {existing && (
+          <button
+            className="soft"
+            type="button"
+            onClick={() => {
+              if (
+                confirm("Supprimer définitivement ce brouillon de la liste ?")
+              )
+                void save({ type: "discard", id: d.id });
+            }}
+          >
+            Supprimer le brouillon
+          </button>
+        )}
+        <button className="soft">
+          {existing ? "Mettre à jour" : "Sauver le brouillon"}
+        </button>
         <button value="issue">Valider et comptabiliser</button>
       </div>
     </form>
   );
 }
 export function Detail({
+  copy,
   d,
   save,
   close,
 }: {
+  copy: () => void;
   d: Doc;
   save: Save;
   close: () => void;
 }) {
-  const { ht, tax, gross, left } = totals(d),
+  const { ht, tax, gross, left, paid } = totals(d),
     vat = d.issuer.regime === "TVA";
   return (
     <>
@@ -284,17 +325,33 @@ export function Detail({
         <button className="soft" onClick={close}>
           Retour
         </button>
+        <button className="soft" onClick={copy}>
+          Dupliquer
+        </button>
         <button onClick={() => window.print()}>Imprimer / PDF</button>
       </div>
       <section>
         <div className="bar">
-          <h2>{d.issuer.name}</h2>
+          <h2 className="issuer">
+            {d.issuer.sojif && (
+              <Image
+                unoptimized
+                priority
+                src="/sojif-mark.svg"
+                width={54}
+                height={54}
+                alt="SOJIF"
+              />
+            )}
+            {d.issuer.name}
+          </h2>
           <h2>
             {d.purchase ? "Achat" : "Facture"} {d.number}
           </h2>
         </div>
         <p>
-          {d.issuer.address} · {d.issuer.contact}
+          {d.issuer.address} {d.issuer.contact && " · " + d.issuer.contact}
+          {d.issuer.sojif && " · www.sojifconsulting.com"}
         </p>
         <p>
           NINEA {d.issuer.ninea} {d.issuer.rccm && " · RCCM " + d.issuer.rccm}
@@ -349,6 +406,13 @@ export function Detail({
           <h2>
             Total {vat ? "TTC" : ""} {money(gross)}
           </h2>
+          {!d.voidDate && (
+            <p>
+              {d.purchase ? "Décaissé" : "Encaissé"} {money(paid)} · Reste dû{" "}
+              {money(left)}
+              {!left && " · Payée"}
+            </p>
+          )}
         </div>
         {d.issuer.regime === "CGU" && <p>Contribution globale unique</p>}
         <p className="whitespace-pre-wrap">{d.note}</p>
@@ -363,6 +427,30 @@ export function Detail({
         {d.payments.map((p, i) => (
           <p key={i}>
             {fr(p.date)} · Compte {p.account} · {money(p.value)}
+            {p.reversal ? (
+              " · Extourné le " +
+              fr(p.reversal.date) +
+              " · " +
+              p.reversal.reason
+            ) : (
+              <button
+                className="soft"
+                onClick={() => {
+                  const reason = prompt(
+                    "Annuler ce règlement par une écriture inverse à la date du jour. Motif obligatoire",
+                  );
+                  if (reason?.trim())
+                    void save({
+                      type: "reversePayment",
+                      id: d.id,
+                      index: i,
+                      reason,
+                    });
+                }}
+              >
+                Annuler ce règlement
+              </button>
+            )}
           </p>
         ))}
         {!!left && (
@@ -371,8 +459,23 @@ export function Detail({
             onSubmit={async (e) => {
               e.preventDefault();
               const f = new FormData(e.currentTarget);
+              const repeated = d.payments.some(
+                (p) =>
+                  !p.reversal &&
+                  p.value === Number(f.get("value")) &&
+                  p.date === f.get("date") &&
+                  p.account === f.get("account"),
+              );
+              if (
+                repeated &&
+                !confirm(
+                  "Un règlement identique existe déjà. Confirmer un second paiement distinct ?",
+                )
+              )
+                return;
               await save({
                 type: "pay",
+                confirmRepeat: repeated,
                 id: d.id,
                 value: Number(f.get("value")),
                 date: String(f.get("date")),
@@ -415,7 +518,7 @@ export function Detail({
             </div>
           </form>
         )}
-        {!d.voidDate && !d.payments.length && (
+        {!d.voidDate && !paid && (
           <button
             className="soft"
             onClick={() => {

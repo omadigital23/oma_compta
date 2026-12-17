@@ -1,6 +1,6 @@
 import "./globals.css";
 export const metadata = {
-  title: "OMA Compta | Sénégal",
+  title: "SOJIF Compta | Sénégal",
   robots: { index: false, follow: false },
 };
 export default function Layout({ children }: { children: React.ReactNode }) {

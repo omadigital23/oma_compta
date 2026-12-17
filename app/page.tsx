@@ -12,10 +12,17 @@ import {
   ArrowUpRight,
   ShieldCheck,
 } from "lucide-react";
-import { sum, totals, type Company, type Doc, type Action } from "@/lib/books";
+import {
+  status as paymentStatus,
+  sum,
+  totals,
+  type Company,
+  type Doc,
+  type Action,
+} from "@/lib/books";
 import { Editor, Detail, fr, fresh, money, today } from "./documents";
 import { Table, Reports, Assets } from "./reports";
-import {url,key} from "@/lib/supabase-public";
+import { url, key } from "@/lib/supabase-public";
 const auth =
   url && key
     ? createClient(url, key, {
@@ -38,20 +45,10 @@ const icons = [
 ];
 type State = { companies: Company[]; revision: number };
 function status(d: Doc) {
-  const t = totals(d);
-  return !d.number
-    ? "Brouillon"
-    : d.voidDate
-      ? "Annulée"
-      : !t.left
-        ? "Payée"
-        : d.due < today()
-          ? "En retard"
-          : t.paid
-            ? "Partielle"
-            : "En attente";
+  return paymentStatus(d, today());
 }
 export default function Page() {
+  const [useSojif, brandCompany] = useState(false);
   const [state, set] = useState<State>(),
     [busy, wait] = useState(false),
     [error, warn] = useState(""),
@@ -68,6 +65,7 @@ export default function Page() {
     filterBy("");
     warn("");
     edit(false);
+    brandCompany(false);
   }
   useEffect(() => {
     if (!state) return;
@@ -113,8 +111,22 @@ export default function Page() {
         ),
       });
       const data = await res.json();
+      if (res.status === 401 || res.status === 403) {
+        set(undefined);
+        go(0);
+      }
       if (!res.ok) throw Error(data.message || "Enregistrement impossible.");
       set(data);
+      if (!action || action.type === "removeEmpty") {
+        choose(0);
+        go(0);
+      }
+      if (action?.type === "save") {
+        filterBy("");
+        search("");
+      }
+      if (action?.type === "discard") open(undefined);
+
       if (action?.type === "create") {
         choose(data.companies.length - 1);
         go(0);
@@ -135,10 +147,8 @@ export default function Page() {
   }
   const brand = (
     <div className="brand">
-      <span>
-        <ChartNoAxesCombined />
-      </span>
-      OMA Compta
+      <span className="mark" aria-hidden="true" />
+      SOJIF Compta
     </div>
   );
   const alert = error && <div role="alert">{error}</div>;
@@ -156,7 +166,15 @@ export default function Page() {
             </h1>
             <p>Facturation, règlements et comptabilité en francs CFA.</p>
           </div>
-          <small>DAKAR &nbsp; • &nbsp; XOF</small>
+          <div className="address">
+            <strong>SOJIF Consulting · Dakar, Sénégal</strong>
+            <br />
+            +221 71 161 54 76 · contact@sojifconsulting.com
+            <br />
+            <a href="https://www.sojifconsulting.com/fr">
+              www.sojifconsulting.com
+            </a>
+          </div>
         </article>
         <form
           onSubmit={(e) => {
@@ -164,7 +182,7 @@ export default function Page() {
             void request(undefined, new FormData(e.currentTarget));
           }}
         >
-          <ShieldCheck size={34} color="#08765f" />
+          <ShieldCheck size={34} color="#1e40af" />
           <h2>Connexion</h2>
           <p>Utilisez votre compte professionnel.</p>
           <label>
@@ -197,9 +215,43 @@ export default function Page() {
   const c = state.companies[index],
     purchase = page === 1;
   const docs = c?.docs.filter((d) => d.purchase === purchase).reverse() ?? [];
-  const issued = docs.filter((d) => d.number && !d.voidDate);
+
   const current = c?.docs.find((d) => d.id === doc?.id);
-  const profile = editing ? c?.profile : undefined;
+  const profile = editing
+    ? c?.profile
+    : useSojif
+      ? {
+          name: "SOJIF Consulting",
+          address: "Dakar, Sénégal",
+          contact: "contact@sojifconsulting.com · +221 71 161 54 76",
+          sojif: true,
+          ninea: "",
+          rccm: "",
+          regime: "",
+        }
+      : undefined;
+  const leave = () =>
+    !doc ||
+    !!current?.number ||
+    confirm("Quitter le brouillon sans enregistrer les changements ?");
+  const visibleDocs = docs.filter((d) =>
+    [d.number, d.party.name, d.party.ninea, d.supplierRef]
+      .join(" ")
+      .toLowerCase()
+      .includes(query.trim().toLowerCase()),
+  );
+  const selection = visibleDocs.filter(
+    (d) =>
+      !filter ||
+      status(d) === filter ||
+      (filter === "Partielle" &&
+        !!d.number &&
+        totals(d).paid > 0 &&
+        totals(d).left > 0),
+  );
+  const active = visibleDocs.filter((d) => d.number && !d.voidDate);
+  const visibleDue = sum(active.map((d) => totals(d).left));
+
   return (
     <fieldset disabled={busy}>
       {busy && (
@@ -215,6 +267,7 @@ export default function Page() {
               aria-label="Dossier"
               value={index}
               onChange={(e) => {
+                if (!leave()) return;
                 choose(+e.target.value);
                 go(0);
               }}
@@ -234,7 +287,9 @@ export default function Page() {
                   key={m}
                   disabled={!c && i !== 4}
                   className={i === page ? "active" : ""}
-                  onClick={() => go(i)}
+                  onClick={() => {
+                    if (leave()) go(i);
+                  }}
                 >
                   <Icon size={18} />
                   {m}
@@ -243,7 +298,21 @@ export default function Page() {
             })}
           </nav>
           <button
+            disabled={!!doc}
+            onClick={() => {
+              if (
+                confirm(
+                  "Recharger les dossiers depuis le serveur ? Les saisies non enregistrées seront perdues.",
+                )
+              )
+                void request();
+            }}
+          >
+            Actualiser les dossiers
+          </button>
+          <button
             onClick={async () => {
+              if (!leave()) return;
               await auth?.signOut({ scope: "local" });
               location.reload();
             }}
@@ -252,7 +321,7 @@ export default function Page() {
             Déconnexion
           </button>
         </aside>
-        <main>
+        <main key={index}>
           {page >= 2 && (
             <div className="hidden print:block">
               <h2>
@@ -288,7 +357,13 @@ export default function Page() {
                     {c.profile.address} · NINEA {c.profile.ninea}
                   </p>
                   <div className="bar">
-                    <button className="soft" onClick={() => edit(!editing)}>
+                    <button
+                      className="soft"
+                      onClick={() => {
+                        brandCompany(false);
+                        edit(!editing);
+                      }}
+                    >
                       {editing ? "Ajouter une société" : "Modifier la société"}
                     </button>
                     <button
@@ -305,24 +380,48 @@ export default function Page() {
                             { type: "application/json" },
                           ),
                         );
-                        link.download = "oma-" + today() + ".json";
+                        link.download = "sojif-" + today() + ".json";
                         link.click();
                         setTimeout(() => URL.revokeObjectURL(link.href), 1000);
                       }}
                     >
                       Exporter tous les dossiers
                     </button>
+                    {!c.docs.length &&
+                      !c.entries.length &&
+                      !c.assets.length && (
+                        <button
+                          className="soft"
+                          onClick={() => {
+                            if (
+                              confirm(
+                                "Supprimer le dossier vide " +
+                                  c.profile.name +
+                                  " ?",
+                              )
+                            )
+                              void request({ type: "removeEmpty" });
+                          }}
+                        >
+                          Supprimer ce dossier vide
+                        </button>
+                      )}
                   </div>
                 </section>
               )}
               <form
-                key={String(editing) + index}
+                key={
+                  String(editing) + index + String(useSojif) + state.revision
+                }
                 onSubmit={(e) => {
                   e.preventDefault();
                   const f = new FormData(e.currentTarget);
                   void request({
                     type: editing ? "edit" : "create",
-                    profile: Object.fromEntries(f) as Company["profile"],
+                    profile: {
+                      ...Object.fromEntries(f),
+                      sojif: f.has("sojif"),
+                    } as Company["profile"],
                   });
                 }}
               >
@@ -334,6 +433,34 @@ export default function Page() {
                       : "Créez votre première société"}
                 </h2>
                 <p>Les coordonnées apparaîtront sur les nouvelles factures.</p>
+                {!editing && (
+                  <button
+                    type="button"
+                    className="soft"
+                    onClick={() => {
+                      if (confirm("Remplacer les champs du formulaire ?"))
+                        brandCompany(!useSojif);
+                    }}
+                  >
+                    {useSojif
+                      ? "Vider le formulaire"
+                      : "Préremplir avec SOJIF Consulting"}
+                  </button>
+                )}
+                {useSojif && !editing && (
+                  <p>
+                    Complétez l’adresse du siège, le NINEA et le régime fiscal
+                    avant de créer la société.
+                  </p>
+                )}
+                <label className="logoOption">
+                  <input
+                    type="checkbox"
+                    name="sojif"
+                    defaultChecked={profile?.sojif}
+                  />
+                  Logo et site SOJIF sur les factures de ce dossier
+                </label>
                 <div className="grid2">
                   {(
                     ["name", "address", "ninea", "rccm", "contact"] as const
@@ -380,12 +507,23 @@ export default function Page() {
             (doc ? (
               current?.number ? (
                 <Detail
+                  copy={() =>
+                    open({
+                      ...fresh(c, purchase),
+                      party: current.party,
+                      account: current.account,
+                      lines: current.lines,
+                      rate: c.profile.regime === "TVA" ? current.rate : 0,
+                      note: current.note,
+                    })
+                  }
                   d={current}
                   close={() => open(undefined)}
                   save={request}
                 />
               ) : (
                 <Editor
+                  existing={!!current}
                   initial={doc}
                   c={c}
                   save={request}
@@ -406,7 +544,7 @@ export default function Page() {
                       <strong>
                         {money(
                           sum(
-                            issued.map((d) => {
+                            active.map((d) => {
                               const t = totals(d);
                               return [
                                 t.gross,
@@ -425,7 +563,7 @@ export default function Page() {
                   <div className="bar">
                     <input
                       aria-label="Recherche"
-                      placeholder="Rechercher un nom ou un numéro"
+                      placeholder="Nom, NINEA ou numéro"
                       value={query}
                       onChange={(e) => search(e.target.value)}
                     />
@@ -442,10 +580,27 @@ export default function Page() {
                         "En retard",
                         "Annulée",
                       ].map((v) => (
-                        <option key={v}>{v}</option>
+                        <option key={v} value={v}>
+                          {v === "Brouillon"
+                            ? "Brouillons · en cours"
+                            : v === "Partielle"
+                              ? "Partielles, même en retard"
+                              : v}
+                        </option>
                       ))}
                     </select>
                   </div>
+                  {query.trim() && (
+                    <p>
+                      {active.length} pièce(s) validée(s) pour cette recherche ·{" "}
+                      {visibleDue
+                        ? "Solde dû " + money(visibleDue)
+                        : active.length
+                          ? "Tout est réglé"
+                          : "Aucune pièce validée"}{" "}
+                      · Tous statuts confondus
+                    </p>
+                  )}
                   <Table
                     headers={[
                       "N°",
@@ -453,35 +608,31 @@ export default function Page() {
                       "Date",
                       "Échéance",
                       "Total",
+                      purchase ? "Décaissé" : "Encaissé",
                       "Reste dû",
                       "Statut",
                     ]}
-                    rows={docs
-                      .filter(
-                        (d) =>
-                          (!filter || status(d) === filter) &&
-                          [d.number, d.party.name, d.supplierRef]
-                            .join(" ")
-                            .toLowerCase()
-                            .includes(query.toLowerCase()),
-                      )
-                      .map((d) => [
-                        <button
-                          className="soft"
-                          key={d.id}
-                          onClick={() => open(d)}
-                        >
-                          {d.number || "Reprendre"}
-                        </button>,
-                        d.party.name,
-                        fr(d.date),
-                        fr(d.due),
-                        money(totals(d).gross),
-                        d.number ? money(totals(d).left) : "—",
-                        <span className="badge" key={d.id}>
-                          {status(d)}
-                        </span>,
-                      ])}
+                    rows={selection.map((d) => [
+                      <button
+                        className="soft"
+                        key={d.id}
+                        onClick={() => open(d)}
+                      >
+                        {d.number || "Reprendre"}
+                      </button>,
+                      d.party.name,
+                      fr(d.date),
+                      fr(d.due),
+                      money(totals(d).gross),
+                      d.number ? money(totals(d).paid) : "—",
+                      d.number ? money(totals(d).left) : "—",
+                      <span className="badge" data-state={status(d)} key={d.id}>
+                        {status(d)}
+                        {status(d) === "En retard" && !!totals(d).paid
+                          ? " · partielle"
+                          : ""}
+                      </span>,
+                    ])}
                   />
                 </section>
               </>
