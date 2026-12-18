@@ -354,7 +354,17 @@ export function Editor({
         <button className="soft">
           {existing ? "Mettre à jour" : "Sauver le brouillon"}
         </button>
-        <button value="issue">Valider et comptabiliser</button>
+        {!d.purchase &&
+        (!c.profile.invoicing ||
+          c.profile.invoicing === "pending" ||
+          !c.profile.fiscalBasis?.trim()) ? (
+          <p>
+            Validation en attente. Enregistrez votre brouillon, puis complétez
+            la vérification fiscale dans Sociétés.
+          </p>
+        ) : (
+          <button value="issue">Valider et comptabiliser</button>
+        )}
       </div>
     </form>
   );
@@ -540,6 +550,12 @@ export function Detail({
           )}
         </div>
         {d.serviceDate && <p>Livraison ou prestation le {fr(d.serviceDate)}</p>}
+        {!d.purchase && d.issuer.invoicing === "external" && (
+          <p>
+            Document de gestion · Facturation électronique à traiter sur le
+            dispositif externe.
+          </p>
+        )}
         {d.exemption && <p>TVA · {d.exemption}</p>}
         {d.issuer.regime === "CGU" && <p>Contribution globale unique</p>}
         {d.note && (

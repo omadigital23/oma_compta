@@ -191,9 +191,15 @@ export function Workspace({
     const invoices = c.docs
       .filter((d) => d.number && !d.voidDate && !d.purchase)
       .flatMap((d) => [
-        { reference: d.number, date: d.date, amount: totals(d).gross },
+        {
+          external: d.issuer.invoicing === "external",
+          reference: d.number,
+          date: d.date,
+          amount: totals(d).gross,
+        },
         ...(d.credits ?? []).map((x) => ({
           reference: x.number,
+          external: d.issuer.invoicing === "external",
           date: x.date,
           amount: -x.ht - x.tax,
         })),
@@ -256,6 +262,17 @@ export function Workspace({
         </section>
         <section>
           <h2>Préparation mensuelle · {month}</h2>
+          <p>
+            Récépissés externes à renseigner sur la période ·{" "}
+            {
+              invoices.filter(
+                (x) =>
+                  x.external &&
+                  x.date.startsWith(month) &&
+                  !c.receipts?.some((r) => r.reference === x.reference),
+              ).length
+            }
+          </p>
           <input
             className="hide"
             type="month"

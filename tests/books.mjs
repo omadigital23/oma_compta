@@ -13,6 +13,8 @@ import {
 } from "../lib/books.ts";
 const date = "2025-01-01";
 const issuer = {
+  invoicing: "local",
+  fiscalBasis: "Justificatif de test",
   name: "Test",
   address: "Test",
   contact: "",
@@ -583,6 +585,25 @@ test("Archivage privé isolé, contrôle du contenu et relecture", async () => {
         body: JSON.stringify(body),
       }),
     );
+  const original = db.auth.getUser;
+  db.auth.getUser = async () => ({
+    data: {
+      user: {
+        id: "owner",
+        email_confirmed_at: date,
+        factors: [{ status: "verified" }],
+      },
+    },
+  });
+  for (const [aal, sub, status] of [
+    ["aal1", "owner", 403],
+    ["aal2", "other", 403],
+    ["aal2", "owner", 200],
+  ]) {
+    db.auth.getClaims = async () => ({ data: { claims: { aal, sub } } });
+    assert.equal((await call({ read: true })).status, status);
+  }
+  db.auth.getUser = original;
   const hash = createHash("sha256").update("abc").digest("hex");
   const payload = {
     revision: 1,
@@ -635,5 +656,109 @@ test("Export PDF A4 court et multipage sans fenêtre d’impression", async () =
     assert.ok(buf.startsWith("%PDF-"));
     const pages = buf.match(/\/Type\s*\/Page\b/g)?.length ?? 0;
     assert.ok(n === 2 ? pages === 1 : pages > 1);
+  }
+});
+
+import { seal } from "../lib/backup.ts";
+import { recover } from "../restore.mjs";
+test("Reprise sur une base vierge avec pièce jointe et contrôle d’intégrité", async () => {
+  const bytes = Buffer.from("justificatif de test"),
+    hash = createHash("sha256").update(bytes).digest("hex");
+  const data = run(sale, {
+    type: "evidence",
+    content: bytes.toString("base64"),
+    item: {
+      hash,
+      date,
+      size: bytes.length,
+      file: "test.pdf",
+      reference: "FA-000001",
+    },
+  });
+  const secret = crypto.randomUUID();
+  const snapshot = { companies: data, revision: 3 };
+  const archive = new Uint8Array(
+    await (
+      await seal(snapshot, async () => bytes.toString("base64"), secret)
+    ).arrayBuffer(),
+  );
+  const db = new PGlite(),
+    owner = crypto.randomUUID();
+  try {
+    await db.exec(
+      "create schema auth; create table auth.users(id uuid primary key); create role anon; create role authenticated; create role service_role bypassrls; grant usage on schema public to anon,authenticated,service_role;create table objects(hash text primary key,content bytea)",
+    );
+    await db.exec(readFileSync("schema.sql", "utf8"));
+    await db.query("insert into auth.users values($1)", [owner]);
+    await db.query("insert into oma_access(user_id) values($1)", [owner]);
+    const target = {
+      async requireEmpty() {
+        if ((await db.query("select 1 from oma_books")).rows.length)
+          throw Error("Non vide");
+      },
+      async put(k, v) {
+        await db.query("insert into objects values($1,$2)", [k, v]);
+      },
+      async get(k) {
+        return (
+          await db.query("select content from objects where hash=$1", [k])
+        ).rows[0].content;
+      },
+      async insert(companies) {
+        await db.query(
+          "insert into oma_books(owner_id,revision,companies,operation) values($1,1,$2,'restore')",
+          [owner, JSON.stringify(companies)],
+        );
+      },
+      async read() {
+        return (await db.query("select companies from oma_books")).rows[0]
+          .companies;
+      },
+    };
+    await assert.rejects(recover(archive, crypto.randomUUID(), target));
+    const damaged = archive.slice();
+    damaged[40] ^= 1;
+    await assert.rejects(recover(damaged, secret, target));
+    await assert.rejects(seal(snapshot, async () => "YQ==", secret));
+    assert.deepEqual(await recover(archive, secret, target), {
+      dossiers: 1,
+      fichiers: 1,
+    });
+    assert.deepEqual(journal((await target.read())[0]), journal(data[0]));
+    assert.deepEqual(Buffer.from(await target.get(hash)), bytes);
+    await assert.rejects(recover(archive, secret, target), /Non vide/);
+  } finally {
+    await db.close();
+  }
+});
+import { exposed } from "../lib/password.ts";
+test("Vérification des fuites par préfixe et rejet des réponses invalides", async () => {
+  const p = crypto.randomUUID(),
+    h = createHash("sha1").update(p).digest("hex").toUpperCase();
+  for (const count of [0, 3]) {
+    assert.equal(
+      await exposed(p, async (url, opts) => {
+        assert.equal(
+          url,
+          "https://api.pwnedpasswords.com/range/" + h.slice(0, 5),
+        );
+        assert.equal(opts.credentials, "omit");
+        assert.equal(opts.headers["Add-Padding"], "true");
+        return new Response(h.slice(5) + ":" + count);
+      }),
+      count > 0,
+    );
+  }
+  await assert.rejects(exposed(p, async () => new Response("<html>")));
+});
+test("Ventes en attente de vérification, brouillons conservés et identité exacte", () => {
+  for (const fields of [
+    { invoicing: "pending" },
+    { fiscalBasis: "" },
+    { address: "Dakar, Sénégal" },
+  ]) {
+    const s = run([], { type: "create", profile: { ...issuer, ...fields } });
+    assert.throws(() => run(s, issue));
+    assert.equal(run(s, { ...issue, issue: false })[0].docs[0].number, "");
   }
 });

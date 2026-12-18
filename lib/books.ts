@@ -4,6 +4,8 @@ const date = z.iso.date();
 const amount = z.int().min(0).max(1e12);
 const account = z.string().regex(/^[1-8]\d{1,9}$/);
 export const profile = z.object({
+  invoicing: z.enum(["pending", "external", "local"]).optional(),
+  fiscalBasis: z.string().trim().optional(),
   name: required,
   address: required,
   ninea: required,
@@ -1216,6 +1218,20 @@ export function apply(
     )
       throw Error("Référence fournisseur absente ou déjà enregistrée.");
     if (a.issue) {
+      if (!d.purchase) {
+        if (
+          !c.profile.invoicing ||
+          c.profile.invoicing === "pending" ||
+          !c.profile.fiscalBasis?.trim()
+        )
+          throw Error(
+            "Complétez la vérification fiscale dans Sociétés. Vous pouvez conserver un brouillon.",
+          );
+        if (/^dakar[\s,–-]*s[ée]n[ée]gal$/i.test(c.profile.address.trim()))
+          throw Error(
+            "Indiquez l’adresse exacte du siège dans Sociétés avant la validation.",
+          );
+      }
       if (c.opening && d.date < c.opening.date)
         throw Error("Pièce antérieure à la reprise.");
       if (d.advance) {

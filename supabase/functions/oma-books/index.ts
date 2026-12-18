@@ -1,6 +1,6 @@
 import { createClient } from "npm:@supabase/supabase-js@2.120.1";
 import { apply, action } from "../../../lib/books.ts";
-import { z } from "npm:zod@4.4.3";
+import { z } from "npm:zod@4.6.7";
 const payload = z.object({
   revision: z.int().nonnegative(),
   index: z.int(),
@@ -24,6 +24,15 @@ Deno.serve(async (req: Request) => {
     data: { user },
   } = await db.auth.getUser(token);
   if (!user?.email_confirmed_at) return error("Connexion requise.", 401);
+  if (user.factors?.some((f) => f.status === "verified")) {
+    const claims = await db.auth.getClaims(token);
+    if (
+      claims.error ||
+      claims.data?.claims.aal !== "aal2" ||
+      claims.data.claims.sub !== user.id
+    )
+      return error("Double authentification requise. Reconnectez-vous.", 403);
+  }
   const access = await db
     .from("oma_access")
     .select("user_id")

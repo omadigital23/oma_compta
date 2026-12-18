@@ -74,6 +74,9 @@ export function invoicePdf(d: Doc, logo: string) {
     pair(t.left < 0 ? "À rembourser" : "Reste dû", Math.abs(t.left));
   }
   const notes = [
+    !d.purchase &&
+      i.invoicing === "external" &&
+      "Document de gestion · Facturation électronique à traiter sur le dispositif externe.",
     d.exemption && "TVA · " + d.exemption,
     i.regime === "CGU" && "Contribution globale unique",
     d.advance && "Avance · " + d.advance,

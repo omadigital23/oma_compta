@@ -1,4 +1,6 @@
 "use client";
+import { Backup } from "./backup";
+import { Security } from "./security";
 import Image from "next/image";
 import { useState, useEffect } from "react";
 import { createClient } from "@supabase/supabase-js";
@@ -57,6 +59,7 @@ function status(d: Doc) {
   return paymentStatus(d, today());
 }
 export default function Page() {
+  const [factor, challenge] = useState<string>();
   const [useSojif, brandCompany] = useState(false);
   const [state, set] = useState<State>(),
     [busy, wait] = useState(false),
@@ -98,12 +101,31 @@ export default function Page() {
     warn("");
     try {
       if (credentials) {
-        const { error } = await auth.signInWithPassword({
-          email: String(credentials.get("email")).trim(),
-          password: String(credentials.get("password")),
-        });
-        if (error)
-          throw Error("Connexion impossible. Vérifiez vos identifiants.");
+        if (factor) {
+          const { error } = await auth.mfa.challengeAndVerify({
+            factorId: factor,
+            code: String(credentials.get("code")),
+          });
+          if (error)
+            throw Error(
+              "Code incorrect ou expiré. Réessayez avec un nouveau code.",
+            );
+          challenge(undefined);
+        } else {
+          const { data, error } = await auth.signInWithPassword({
+            email: String(credentials.get("email")).trim(),
+            password: String(credentials.get("password")),
+          });
+          if (error)
+            throw Error("Connexion impossible. Vérifiez vos identifiants.");
+          const verified = data.user?.factors?.find(
+            (x) => x.status === "verified" && x.factor_type === "totp",
+          );
+          if (verified) {
+            challenge(verified.id);
+            return false;
+          }
+        }
       }
       const token = (await auth.getSession()).data.session?.access_token;
       if (!token) throw Error("Session expirée. Reconnectez-vous.");
@@ -157,6 +179,19 @@ export default function Page() {
       wait(false);
     }
   }
+  const fetchFile = async (hash: string) => {
+    const token = (await auth?.getSession())?.data.session?.access_token;
+    const r = await fetch("/api/books", {
+      method: "POST",
+      headers: {
+        Authorization: "Bearer " + token,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({ download: hash }),
+    });
+    if (!r.ok) throw Error();
+    return (await r.json()).content;
+  };
   const brand = (
     <div className="brand">
       <span className="mark" aria-hidden="true" />
@@ -196,20 +231,49 @@ export default function Page() {
         >
           <ShieldCheck size={34} color="#1e40af" />
           <h2>Connexion</h2>
-          <p>Utilisez votre compte professionnel.</p>
-          <label>
-            Adresse e-mail
-            <input type="email" name="email" autoComplete="username" required />
-          </label>
-          <label>
-            Mot de passe
-            <input
-              name="password"
-              type="password"
-              autoComplete="current-password"
-              required
-            />
-          </label>
+          {factor ? (
+            <>
+              <label>
+                Code de votre application d’authentification
+                <input
+                  name="code"
+                  autoComplete="one-time-code"
+                  inputMode="numeric"
+                  pattern="[0-9]{6}"
+                  required
+                />
+              </label>
+              <button
+                type="button"
+                className="soft"
+                onClick={() => location.reload()}
+              >
+                Recommencer
+              </button>
+            </>
+          ) : (
+            <>
+              <p>Utilisez votre compte professionnel.</p>
+              <label>
+                Adresse e-mail
+                <input
+                  type="email"
+                  name="email"
+                  autoComplete="username"
+                  required
+                />
+              </label>
+              <label>
+                Mot de passe
+                <input
+                  name="password"
+                  type="password"
+                  autoComplete="current-password"
+                  required
+                />
+              </label>
+            </>
+          )}
           {alert}
           <button className="w-full" disabled={!auth || busy}>
             {busy ? "Connexion…" : "Se connecter"}
@@ -362,6 +426,8 @@ export default function Page() {
           {alert}
           {page === 4 && (
             <>
+              {auth && <Security auth={auth} />}
+              <Backup state={state} fetchFile={fetchFile} />
               {c && (
                 <section>
                   <h2>{c.profile.name}</h2>
@@ -397,7 +463,7 @@ export default function Page() {
                         setTimeout(() => URL.revokeObjectURL(link.href), 1000);
                       }}
                     >
-                      Exporter tous les dossiers
+                      Exporter en JSON non chiffré (sans fichiers)
                     </button>
                     {!c.docs.length &&
                       !c.entries.length &&
@@ -527,6 +593,38 @@ export default function Page() {
                     </select>
                   </label>
                 </div>
+                <h3>Vérification avant la première facture</h3>
+                <p>
+                  Vérifiez l’identité, le régime, les taxes applicables et la
+                  série de factures sur les pièces du cabinet. L’application ne
+                  transmet aucune facture à la DGID.
+                </p>
+                <label>
+                  Mode de facturation vérifié
+                  <select
+                    name="invoicing"
+                    defaultValue={
+                      editing ? (c?.profile.invoicing ?? "pending") : "pending"
+                    }
+                  >
+                    <option value="pending">
+                      À confirmer · brouillons uniquement pour les ventes
+                    </option>
+                    <option value="external">
+                      Circuit externe confirmé · suivre les récépissés
+                    </option>
+                    <option value="local">
+                      Facturation locale autorisée selon les justificatifs
+                    </option>
+                  </select>
+                </label>
+                <label>
+                  Référence et date de la vérification fiscale
+                  <input
+                    name="fiscalBasis"
+                    defaultValue={editing ? c?.profile.fiscalBasis : ""}
+                  />
+                </label>
                 <button>{editing ? "Enregistrer" : "Créer la société"}</button>
               </form>
             </>
@@ -537,20 +635,7 @@ export default function Page() {
               c={c}
               page={page}
               save={request}
-              fetchFile={async (hash) => {
-                const token = (await auth?.getSession())?.data.session
-                  ?.access_token;
-                const r = await fetch("/api/books", {
-                  method: "POST",
-                  headers: {
-                    Authorization: "Bearer " + token,
-                    "Content-Type": "application/json",
-                  },
-                  body: JSON.stringify({ download: hash }),
-                });
-                if (!r.ok) throw Error();
-                return (await r.json()).content;
-              }}
+              fetchFile={fetchFile}
               bytes={new TextEncoder().encode(JSON.stringify(state)).length}
             />
           )}
