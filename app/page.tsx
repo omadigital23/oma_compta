@@ -1,4 +1,5 @@
 "use client";
+import Image from "next/image";
 import { useState, useEffect } from "react";
 import { createClient } from "@supabase/supabase-js";
 import {
@@ -140,7 +141,10 @@ export default function Page() {
         go(0);
       }
       if (action?.type === "edit") edit(false);
-      if (!data.companies.length) go(4);
+      if (!data.companies.length) {
+        go(4);
+        if (credentials) brandCompany(true);
+      }
       return true;
     } catch (e) {
       warn(
@@ -456,10 +460,29 @@ export default function Page() {
                   </button>
                 )}
                 {useSojif && !editing && (
-                  <p>
-                    Complétez l’adresse du siège, le NINEA et le régime fiscal
-                    avant de créer la société.
-                  </p>
+                  <>
+                    <div className="issuer">
+                      <Image
+                        src="/sojif-mark.svg"
+                        unoptimized
+                        width={54}
+                        height={54}
+                        alt="Logo SOJIF Consulting"
+                      />
+                      <a
+                        href="https://www.sojifconsulting.com/fr/contact"
+                        target="_blank"
+                        rel="noreferrer"
+                      >
+                        www.sojifconsulting.com
+                      </a>
+                    </div>
+                    <p>
+                      Vérifiez la raison sociale, complétez l’adresse du siège
+                      et renseignez le NINEA, le régime fiscal et le RCCM si
+                      applicable.
+                    </p>
+                  </>
                 )}
                 <label className="logoOption">
                   <input
