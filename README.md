@@ -17,7 +17,7 @@ Le tableau de bord centralise les indicateurs du dossier. Dans Ventes, créer un
 
 Dans Trésorerie, comparer les mouvements de banque avec le relevé CSV et contrôler chaque pointage. La caisse est consultable séparément. Comptabilité donne accès au journal, au grand livre, à la balance et au plan. Le classeur Excel exporté est un fichier de travail.
 
-Dans Archives, activer les copies locales dans Chrome ou Edge à chaque session. Choisir un dossier privé sur un support indépendant et conserver le mot de passe séparément. Ces copies chiffrées dépendent du navigateur ouvert et de l’accès en écriture au dossier. Vérifier leur présence après une modification.
+Dans Paramètres et sociétés, activer les copies locales dans Chrome ou Edge à chaque session. Choisir un dossier privé sur un support indépendant et conserver le mot de passe séparément. Ces copies chiffrées dépendent du navigateur ouvert et de l’accès en écriture au dossier. Vérifier leur présence après une modification.
 
 Consulter [la revue comptable et les limites des états préparatoires](REVUE-SYSCOHADA.md). Les justificatifs sont enregistrés séparément dans le bucket privé oma-evidence créé au premier dépôt. Exporter les fichiers séparément de la sauvegarde JSON.
 
