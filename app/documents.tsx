@@ -372,6 +372,8 @@ export function Detail({
 }) {
   const adj = adjustments(d);
   const [selected, choose] = useState("");
+  const [generating, setGenerating] = useState(false);
+  const [failure, setFailure] = useState(false);
   const cr = d.credits?.find((x) => x.number === selected);
   if (cr)
     return (
@@ -423,9 +425,33 @@ export function Detail({
         <button className="soft" onClick={copy}>
           Dupliquer
         </button>
-        <button onClick={() => window.print()}>Imprimer / PDF</button>
+        <button className="soft" onClick={() => window.print()}>
+          Imprimer
+        </button>
+        <button
+          disabled={generating}
+          onClick={async () => {
+            setGenerating(true);
+            setFailure(false);
+            try {
+              const { downloadInvoice } = await import("./invoice-pdf");
+              await downloadInvoice(d);
+            } catch {
+              setFailure(true);
+            } finally {
+              setGenerating(false);
+            }
+          }}
+        >
+          {generating ? "Création du PDF…" : "Télécharger le PDF"}
+        </button>
       </div>
-      <section>
+      {failure && (
+        <p className="hide" role="alert">
+          Téléchargement impossible. Réessayez ou utilisez Imprimer.
+        </p>
+      )}
+      <section className="invoice">
         <div className="bar">
           <h2 className="issuer">
             {d.issuer.sojif && (
@@ -440,8 +466,8 @@ export function Detail({
             )}
             {d.issuer.name}
           </h2>
-          <h2>
-            {d.purchase ? "Achat" : "Facture"} {d.number}
+          <h2 className="invoice-title">
+            {d.purchase ? "Achat" : "Facture"} <span>{d.number}</span>
           </h2>
         </div>
         <p>
@@ -451,7 +477,7 @@ export function Detail({
         <p>
           NINEA {d.issuer.ninea} {d.issuer.rccm && " · RCCM " + d.issuer.rccm}
         </p>
-        <div className="grid2 my-8">
+        <div className="grid2 invoice-client">
           <div>
             <strong>
               {d.purchase ? "Fournisseur" : "Client"} · {d.party.name}
@@ -460,8 +486,8 @@ export function Detail({
             {d.party.ninea && "NINEA " + d.party.ninea}
           </div>
           <div>
-            Date du {fr(d.date)}
-            <p>Échéance du {fr(d.due)}</p>
+            <strong>Émission · {fr(d.date)}</strong>
+            <p>Échéance · {fr(d.due)}</p>
             {d.supplierRef}
           </div>
         </div>
@@ -516,7 +542,12 @@ export function Detail({
         {d.serviceDate && <p>Livraison ou prestation le {fr(d.serviceDate)}</p>}
         {d.exemption && <p>TVA · {d.exemption}</p>}
         {d.issuer.regime === "CGU" && <p>Contribution globale unique</p>}
-        <p className="whitespace-pre-wrap">{d.note}</p>
+        {d.note && (
+          <div className="invoice-notes">
+            <strong>Mentions et conditions</strong>
+            <p className="whitespace-pre-wrap">{d.note}</p>
+          </div>
+        )}
         {d.voidDate && (
           <h3>
             Annulée le {fr(d.voidDate)} · {d.voidReason}

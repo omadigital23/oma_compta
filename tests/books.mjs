@@ -604,3 +604,36 @@ test("Archivage privé isolé, contrôle du contenu et relecture", async () => {
   );
   assert.equal(JSON.stringify(state).includes(btoa("abc")), false);
 });
+
+test("Export PDF A4 court et multipage sans fenêtre d’impression", async () => {
+  const src = readFileSync("app/invoice-pdf.ts", "utf8");
+  const pdfExports = {};
+  const { createRequire } = await import("node:module");
+  const local = createRequire(import.meta.url);
+  const books = await import("../lib/books.ts");
+  new Function(
+    "exports",
+    "require",
+    ts.transpileModule(src, {
+      compilerOptions: {
+        esModuleInterop: true,
+        module: ts.ModuleKind.CommonJS,
+        target: ts.ScriptTarget.ES2022,
+      },
+    }).outputText,
+  )(pdfExports, (k) => (k === "@/lib/books" ? books : local(k)));
+  const logo = readFileSync("public/sojif-mark.svg", "utf8");
+  for (const n of [2, 70]) {
+    const d = {
+      ...sale[0].docs[0],
+      issuer: { ...issuer, sojif: true },
+      lines: Array.from({ length: n }, () => doc.lines[0]),
+    };
+    const buf = Buffer.from(
+      await pdfExports.invoicePdf(d, logo).getBuffer(),
+    ).toString("latin1");
+    assert.ok(buf.startsWith("%PDF-"));
+    const pages = buf.match(/\/Type\s*\/Page\b/g)?.length ?? 0;
+    assert.ok(n === 2 ? pages === 1 : pages > 1);
+  }
+});
