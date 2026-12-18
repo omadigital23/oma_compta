@@ -9,6 +9,7 @@ import {
   totals,
   schedule,
   status,
+  periodBalance,
 } from "../lib/books.ts";
 const date = "2025-01-01";
 const issuer = {
@@ -219,4 +220,387 @@ test("Référence fournisseur normalisée et identité figée", () => {
   });
   assert.equal(changed[0].docs[0].issuer.name, issuer.name);
   assert.equal(changed[0].docs[0].issuer.sojif, undefined);
+});
+test("Article 20 • Annulation négative sans gonfler les flux, historique intact", () => {
+  const cancelled = run(sale, {
+    type: "void",
+    id: "1",
+    date,
+    reason: "Erreur",
+  });
+  const rows = journal(cancelled[0]);
+  assert.deepEqual(
+    rows.slice(-2).map((r) => [r.debit, r.credit, r.value]),
+    [
+      ["411", "706", -1350],
+      ["411", "4432", -243],
+    ],
+  );
+  assert.ok(balance(rows).every((r) => r.credit === 0 && r.debit === 0));
+  const old = structuredClone(cancelled[0]);
+  delete old.docs[0].negativeVoid;
+  assert.equal(journal(old).at(-1).debit, "4432");
+  assert.throws(
+    () =>
+      apply(
+        sale,
+        0,
+        { type: "void", id: "1", date: "2026-01-01", reason: "Erreur" },
+        "2026-01-01",
+      ),
+    /antérieur/,
+  );
+  const pay = run(sale, {
+    type: "pay",
+    date,
+    id: "1",
+    value: 200,
+    account: "552",
+  });
+  const undo = run(pay, {
+    type: "reversePayment",
+    id: "1",
+    index: 0,
+    reason: "Erreur",
+  });
+  const last = journal(undo[0]).at(-1);
+  assert.deepEqual([last.debit, last.credit, last.value], ["552", "411", -200]);
+});
+test("Article 19 • Soldes initiaux, mouvements et soldes finaux", () => {
+  const next = "2025-02-05";
+  const paid = apply(
+    sale,
+    0,
+    { type: "pay", date: next, id: "1", value: 1000, account: "5711" },
+    next,
+  );
+  const b = periodBalance(journal(paid[0]), "2025-02-01", "2025-02-28");
+  assert.deepEqual(
+    b.find((r) => r.code === "411"),
+    { code: "411", initial: 1593, debit: 0, credit: 1000, closing: 593 },
+  );
+  assert.equal(b.find((r) => r.code === "706").closing, -1350);
+  assert.equal(
+    b.reduce((s, r) => s + r.closing, 0),
+    0,
+  );
+});
+test("Article 22 • Verrouillage et report de la date de valeur", () => {
+  const next = "2025-03-15",
+    close = { type: "closeMonth", through: "2025-01-31" };
+  const exec = (data, action) => apply(data, 0, action, next);
+  const locked = exec(sale, close);
+  assert.throws(() => exec(locked, close));
+  assert.throws(() => exec(locked, { ...close, through: "2025-03-31" }));
+  assert.throws(() => exec(locked, { ...issue, doc: { ...doc, id: "late" } }));
+  const late = exec(locked, {
+    type: "pay",
+    id: "1",
+    date: "2025-01-20",
+    account: "521",
+    value: 500,
+  });
+  const ledger = journal(late[0]);
+  assert.deepEqual(
+    ledger.filter((r) => r.date <= close.through),
+    journal(sale[0]),
+  );
+  assert.equal(ledger.at(-1).date, "2025-02-01");
+  assert.equal(ledger.at(-1).originalDate, "2025-01-20");
+  const second = exec(late, { ...close, through: "2025-02-28" });
+  assert.deepEqual(journal(second[0]), ledger);
+});
+test("TVA • Les conditions de paiement ne justifient pas une exonération", () => {
+  const exempt = {
+    ...issue,
+    doc: { ...doc, rate: 0, note: "Paiement à réception" },
+  };
+  assert.throws(() => run(start, exempt), /référence/);
+  assert.equal(
+    totals(
+      run(start, {
+        ...exempt,
+        doc: { ...exempt.doc, exemption: "Référence de test" },
+      })[0].docs[0],
+    ).tax,
+    0,
+  );
+});
+import { annual, vatMonth, adjustments, company } from "../lib/books.ts";
+test("Reprise, avance, retenue et clôture de douze mois", () => {
+  let s = start;
+  const doIt = (a) => (s = apply(s, 0, a, "2026-01-02"));
+  doIt({
+    type: "opening",
+    opening: {
+      date,
+      firstInvoice: 42,
+      items: [
+        { code: "521", net: 10000 },
+        { code: "101", net: -10000 },
+      ],
+    },
+  });
+  doIt({
+    type: "advance",
+    advance: {
+      date,
+      reference: "A",
+      name: issuer.name,
+      purchase: false,
+      ht: 10000,
+      tax: 1800,
+      account: "521",
+    },
+  });
+  const invoice = {
+    ...doc,
+    advance: "A",
+    lines: [{ label: "Mission", qty: 1, price: 100000, discount: 0 }],
+  };
+  doIt({ ...issue, doc: invoice });
+  assert.equal(s[0].docs[0].number, "FA-000042");
+  assert.throws(() => doIt({ ...issue, doc: { ...invoice, id: "2" } }));
+  doIt({
+    type: "pay",
+    id: "1",
+    date,
+    account: "521",
+    value: 101200,
+    retained: 5000,
+    certificate: "R",
+  });
+  assert.equal(totals(s[0].docs[0]).left, 0);
+  assert.equal(vatMonth(s[0], "2025-01").due, 18000);
+  assert.equal(vatMonth(s[0], "2025-01").withheld, 5000);
+  doIt({
+    type: "receipt",
+    stamp: { date, reference: "FA-000042", receipt: "DEP" },
+  });
+  for (let m = 1; m <= 12; m++) {
+    const op = {
+      type: "closeMonth",
+      through: new Date(Date.UTC(2025, m, 0)).toISOString().slice(0, 10),
+    };
+    if (m === 12) {
+      assert.throws(() => doIt(op));
+      doIt({
+        type: "inventory",
+        info: { year: 2025, inventory: "Rapproché", notes: "Néant" },
+      });
+    }
+    doIt(op);
+  }
+  const fiscal = {
+    type: "fiscal",
+    info: {
+      month: "2025-01",
+      prior: 1000,
+      excluded: 0,
+      adjustment: 0,
+      basis: "Crédit",
+      receipt: "R1",
+    },
+  };
+  doIt(fiscal);
+  assert.throws(() => doIt(fiscal));
+  assert.equal(vatMonth(s[0], "2025-01").due, 17000);
+  const restored = company.parse(JSON.parse(JSON.stringify(s[0])));
+  assert.deepEqual(journal(restored), journal(s[0]));
+  const n = annual(restored, 2025),
+    p = annual(restored, 2026);
+  assert.equal(n.cash, 123000);
+  assert.equal(n.result, 100000);
+  assert.equal(n.assets, n.liabilities);
+  assert.equal(p.opening, n.cash);
+  assert.equal(p.result, 0);
+  assert.equal(p.assets, p.liabilities);
+  assert.equal(p.accounts.find((x) => x.code === "131").net, -100000);
+});
+test("Avoirs partiel et total, remboursement et contrôle du solde", () => {
+  const credit = {
+    type: "credit",
+    date,
+    id: "1",
+    ht: 500,
+    source: "",
+    reason: "Retour",
+  };
+  let s = run(sale, {
+    type: "pay",
+    date,
+    id: "1",
+    account: "521",
+    value: 1593,
+  });
+  s = run(s, credit);
+  assert.equal(status(s[0].docs[0], date), "À rembourser");
+  assert.equal(totals(s[0].docs[0]).left, -590);
+  assert.throws(() => run(s, { ...credit, ht: 851 }));
+  s = run(s, { ...credit, ht: 850 });
+  const op = {
+    type: "refund",
+    id: "1",
+    refund: { date, reference: "RET", account: "521", value: 1593 },
+  };
+  s = run(s, op);
+  assert.throws(() => run(s, op));
+  assert.equal(status(s[0].docs[0], date), "Avoir total");
+  assert.equal(adjustments(s[0].docs[0]).cash, 0);
+  assert.ok(balance(journal(s[0])).every((x) => !x.net));
+});
+test("Achat avec retenue et avoir fournisseur identifié", () => {
+  let s = run(start, {
+    ...issue,
+    doc: { ...doc, purchase: true, account: "622", supplierRef: "P" },
+  });
+  s = run(s, {
+    type: "pay",
+    date,
+    id: "1",
+    account: "521",
+    retained: 50,
+    certificate: "R",
+    value: 1000,
+  });
+  assert.equal(vatMonth(s[0], "2025-01").payable, 50);
+  const cr = {
+    type: "credit",
+    date,
+    id: "1",
+    ht: 100,
+    source: "",
+    reason: "Retour",
+  };
+  assert.throws(() => run(s, cr));
+  s = run(s, { ...cr, source: "AV1" });
+  assert.equal(totals(s[0].docs[0]).left, 425);
+});
+test("Immobilisation, perte de valeur et sortie", () => {
+  let s = run(start, {
+    type: "asset",
+    asset: {
+      name: "Bureau",
+      date,
+      value: 100000,
+      residual: 0,
+      account: "244",
+      years: 5,
+      posted: [],
+    },
+  });
+  const event = (kind, items) =>
+    (s = run(s, {
+      type: "assetEvent",
+      index: 0,
+      event: { date, label: kind, kind, items },
+    }));
+  event("acquisition", [{ debit: "244", credit: "481", value: 100000 }]);
+  event("depreciation", [{ debit: "6914", credit: "2944", value: 10000 }]);
+  event("cession", [
+    { debit: "2944", credit: "244", value: 10000 },
+    { debit: "812", credit: "244", value: 90000 },
+    { debit: "485", credit: "822", value: 75000 },
+  ]);
+  assert.equal(annual(s[0], 2025).result, -25000);
+  assert.throws(() =>
+    apply(s, 0, { type: "post", year: 2025, index: 0 }, "2026-01-01"),
+  );
+});
+import { createHash } from "node:crypto";
+import ts from "typescript";
+import { z } from "zod";
+import { action } from "../lib/books.ts";
+test("Archivage privé isolé, contrôle du contenu et relecture", async () => {
+  let handler,
+    state = { revision: 1, companies: start },
+    blob;
+  const files = {
+    upload: async (path, bytes) => {
+      blob = new Blob([bytes]);
+      return { error: null };
+    },
+    download: async () => ({ data: blob }),
+  };
+  const db = {
+    auth: {
+      getUser: async () => ({
+        data: { user: { id: "owner", email_confirmed_at: date } },
+      }),
+    },
+    storage: {
+      from: () => files,
+      getBucket: async () => ({ data: { public: false } }),
+    },
+    from(table) {
+      return {
+        select() {
+          return this;
+        },
+        eq() {
+          return this;
+        },
+        order() {
+          return this;
+        },
+        limit() {
+          return this;
+        },
+        maybeSingle: async () => ({
+          data: table === "oma_access" ? {} : state,
+        }),
+        insert: async (next) => {
+          state = next;
+          return { error: null };
+        },
+      };
+    },
+  };
+  const source = readFileSync(
+    "supabase/functions/oma-books/index.ts",
+    "utf8",
+  ).replace(/^import .*$/gm, "");
+  const js = ts.transpileModule(source, {
+    compilerOptions: { target: ts.ScriptTarget.ES2022 },
+  }).outputText;
+  new Function("Deno", "createClient", "action", "apply", "z", js)(
+    {
+      serve(fn) {
+        handler = fn;
+      },
+      env: { get: (k) => (k === "SUPABASE_SECRET_KEYS" ? "{}" : "test") },
+    },
+    () => db,
+    action,
+    apply,
+    z,
+  );
+  const call = (body) =>
+    handler(
+      new Request("https://example.invalid", {
+        method: "POST",
+        headers: { authorization: "Bearer offline" },
+        body: JSON.stringify(body),
+      }),
+    );
+  const hash = createHash("sha256").update("abc").digest("hex");
+  const payload = {
+    revision: 1,
+    index: 0,
+    action: {
+      type: "evidence",
+      item: { date, file: "preuve.pdf", reference: "R", hash, size: 3 },
+      content: btoa("bad"),
+    },
+  };
+  assert.equal((await call(payload)).status, 400);
+  assert.equal((await call({ download: hash })).status, 404);
+  payload.action.content = btoa("abc");
+  assert.equal((await call(payload)).status, 200);
+  assert.equal((await call(payload)).status, 409);
+  assert.equal(
+    (await (await call({ download: hash })).json()).content,
+    btoa("abc"),
+  );
+  assert.equal(JSON.stringify(state).includes(btoa("abc")), false);
 });

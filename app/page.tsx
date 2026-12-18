@@ -13,6 +13,7 @@ import {
   ShieldCheck,
 } from "lucide-react";
 import {
+  adjustments,
   status as paymentStatus,
   sum,
   totals,
@@ -20,6 +21,7 @@ import {
   type Doc,
   type Action,
 } from "@/lib/books";
+import { Workspace } from "./workspace";
 import { Editor, Detail, fr, fresh, money, today } from "./documents";
 import { Table, Reports, Assets } from "./reports";
 import { url, key } from "@/lib/supabase-public";
@@ -35,6 +37,9 @@ const menu = [
   "Comptabilité",
   "Immobilisations",
   "Sociétés",
+  "Exercice",
+  "Fiscalité",
+  "Archives",
 ];
 const icons = [
   ReceiptText,
@@ -42,6 +47,9 @@ const icons = [
   BookOpen,
   ChartNoAxesCombined,
   Building2,
+  BookOpen,
+  ReceiptText,
+  ShieldCheck,
 ];
 type State = { companies: Company[]; revision: number };
 function status(d: Doc) {
@@ -250,7 +258,7 @@ export default function Page() {
         totals(d).left > 0),
   );
   const active = visibleDocs.filter((d) => d.number && !d.voidDate);
-  const visibleDue = sum(active.map((d) => totals(d).left));
+  const visibleDue = sum(active.map((d) => Math.max(0, totals(d).left)));
 
   return (
     <fieldset disabled={busy}>
@@ -343,7 +351,7 @@ export default function Page() {
                 {purchase ? "Nouvel achat" : "Nouvelle facture"}
               </button>
             )}
-            {c && page >= 2 && page < 4 && (
+            {c && page >= 2 && page !== 4 && (
               <button onClick={() => window.print()}>Imprimer / PDF</button>
             )}
           </header>
@@ -500,6 +508,29 @@ export default function Page() {
               </form>
             </>
           )}
+          {c && page >= 5 && (
+            <Workspace
+              key={index + "-" + page}
+              c={c}
+              page={page}
+              save={request}
+              fetchFile={async (hash) => {
+                const token = (await auth?.getSession())?.data.session
+                  ?.access_token;
+                const r = await fetch("/api/books", {
+                  method: "POST",
+                  headers: {
+                    Authorization: "Bearer " + token,
+                    "Content-Type": "application/json",
+                  },
+                  body: JSON.stringify({ download: hash }),
+                });
+                if (!r.ok) throw Error();
+                return (await r.json()).content;
+              }}
+              bytes={new TextEncoder().encode(JSON.stringify(state)).length}
+            />
+          )}
           {c && page === 2 && <Reports c={c} save={request} />}
           {c && page === 3 && <Assets c={c} save={request} />}
           {c &&
@@ -515,6 +546,7 @@ export default function Page() {
                       lines: current.lines,
                       rate: c.profile.regime === "TVA" ? current.rate : 0,
                       note: current.note,
+                      exemption: current.exemption,
                     })
                   }
                   d={current}
@@ -534,7 +566,7 @@ export default function Page() {
               <>
                 <div className="stats">
                   {[
-                    purchase ? "Achats validés" : "Total facturé",
+                    purchase ? "Achats validés" : "Facturé net d’avoirs",
                     purchase ? "Décaissé" : "Encaissé",
                     "Reste dû",
                     "En retard",
@@ -547,10 +579,10 @@ export default function Page() {
                             active.map((d) => {
                               const t = totals(d);
                               return [
-                                t.gross,
-                                t.paid,
-                                t.left,
-                                d.due < today() ? t.left : 0,
+                                t.gross - adjustments(d).credited,
+                                adjustments(d).cash,
+                                Math.max(0, t.left),
+                                d.due < today() ? Math.max(0, t.left) : 0,
                               ][i];
                             }),
                           ),
@@ -579,6 +611,8 @@ export default function Page() {
                         "Payée",
                         "En retard",
                         "Annulée",
+                        "À rembourser",
+                        "Avoir total",
                       ].map((v) => (
                         <option key={v} value={v}>
                           {v === "Brouillon"
@@ -596,7 +630,9 @@ export default function Page() {
                       {visibleDue
                         ? "Solde dû " + money(visibleDue)
                         : active.length
-                          ? "Tout est réglé"
+                          ? active.some((d) => totals(d).left < 0)
+                            ? "Remboursement à effectuer"
+                            : "Tout est réglé"
                           : "Aucune pièce validée"}{" "}
                       · Tous statuts confondus
                     </p>
@@ -623,9 +659,9 @@ export default function Page() {
                       d.party.name,
                       fr(d.date),
                       fr(d.due),
-                      money(totals(d).gross),
-                      d.number ? money(totals(d).paid) : "—",
-                      d.number ? money(totals(d).left) : "—",
+                      money(totals(d).gross - adjustments(d).credited),
+                      d.number ? money(adjustments(d).cash) : "—",
+                      d.number ? money(Math.abs(totals(d).left)) : "—",
                       <span className="badge" data-state={status(d)} key={d.id}>
                         {status(d)}
                         {status(d) === "En retard" && !!totals(d).paid

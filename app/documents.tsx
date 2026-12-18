@@ -1,6 +1,13 @@
 import Image from "next/image";
 import { useState } from "react";
-import { net, totals, type Action, type Company, type Doc } from "@/lib/books";
+import {
+  adjustments,
+  net,
+  totals,
+  type Action,
+  type Company,
+  type Doc,
+} from "@/lib/books";
 export const money = (v: number) => v.toLocaleString("fr-FR") + " F CFA";
 export const today = () => new Date().toISOString().slice(0, 10);
 export const fr = (d: string) => d.split("-").reverse().join("/");
@@ -267,8 +274,54 @@ export function Editor({
             />
           </label>
         )}
+        {!d.purchase && !d.rate && c.profile.regime !== "CGU" && (
+          <label>
+            Référence légale de l’exonération ou de la non-application de TVA
+            (obligatoire à la validation)
+            <input
+              value={d.exemption ?? ""}
+              onChange={(e) => change({ exemption: e.target.value })}
+            />
+          </label>
+        )}
         <label>
-          Conditions de paiement et mentions fiscales
+          Date de livraison ou prestation
+          <input
+            type="date"
+            max={today()}
+            value={d.serviceDate ?? ""}
+            onChange={(e) =>
+              change({ serviceDate: e.target.value || undefined })
+            }
+          />
+        </label>
+        {c.advances?.length ? (
+          <label>
+            Avance sur prestation
+            <select
+              value={d.advance ?? ""}
+              onChange={(e) => change({ advance: e.target.value || undefined })}
+            >
+              <option value="">Aucune</option>
+              {c.advances
+                .filter(
+                  (a) =>
+                    a.purchase === d.purchase &&
+                    !c.docs.some(
+                      (x) =>
+                        x.number && !x.voidDate && x.advance === a.reference,
+                    ),
+                )
+                .map((a) => (
+                  <option key={a.reference} value={a.reference}>
+                    {a.reference} · {a.name} · {money(a.ht + a.tax)}
+                  </option>
+                ))}
+            </select>
+          </label>
+        ) : null}
+        <label>
+          Conditions de paiement et mentions complémentaires
           <textarea
             value={d.note}
             onChange={(e) => change({ note: e.target.value })}
@@ -317,6 +370,48 @@ export function Detail({
   save: Save;
   close: () => void;
 }) {
+  const adj = adjustments(d);
+  const [selected, choose] = useState("");
+  const cr = d.credits?.find((x) => x.number === selected);
+  if (cr)
+    return (
+      <>
+        <div className="bar hide">
+          <button onClick={() => choose("")}>Retour</button>
+          <button onClick={() => window.print()}>Imprimer / PDF</button>
+        </div>
+        <section>
+          <h2>
+            {d.issuer.name} · Avoir {cr.number}
+          </h2>
+          <p>
+            {d.issuer.address} · {d.issuer.contact} · NINEA {d.issuer.ninea} ·{" "}
+            {d.issuer.rccm}
+          </p>
+          <h3>
+            {fr(cr.date)} · {cr.source}
+          </h3>
+          <p>
+            {d.purchase ? "Fournisseur" : "Client"} · {d.party.name} ·{" "}
+            {d.party.address} · {d.party.ninea}
+          </p>
+          <p>
+            Rectification de {d.number} {d.supplierRef} du {fr(d.date)}
+          </p>
+          <h3>{cr.reason}</h3>
+          {d.issuer.regime === "TVA" && (
+            <p>
+              HT {money(cr.ht)} · TVA {d.rate} % · {money(cr.tax)}
+            </p>
+          )}
+          <p>
+            {d.exemption}
+            {d.issuer.regime === "CGU" && "Contribution globale unique"}
+          </p>
+          <h2>Total à déduire {money(cr.ht + cr.tax)}</h2>
+        </section>
+      </>
+    );
   const { ht, tax, gross, left, paid } = totals(d),
     vat = d.issuer.regime === "TVA";
   return (
@@ -404,16 +499,22 @@ export function Detail({
             </>
           )}
           <h2>
-            Total {vat ? "TTC" : ""} {money(gross)}
+            Total {vat || d.issuer.regime === "CGU" ? "TTC" : ""} {money(gross)}
           </h2>
           {!d.voidDate && (
             <p>
-              {d.purchase ? "Décaissé" : "Encaissé"} {money(paid)} · Reste dû{" "}
-              {money(left)}
-              {!left && " · Payée"}
+              {d.purchase ? "Décaissé" : "Encaissé"} net {money(adj.cash)}{" "}
+              {adj.retained > 0 && " · Retenue " + money(adj.retained)}{" "}
+              {d.prepaid && " · Avance " + d.advance + " " + money(d.prepaid)}{" "}
+              {adj.credited > 0 && " · Avoirs " + money(adj.credited)} ·{" "}
+              {left < 0 ? "À rembourser" : "Reste dû"} {money(Math.abs(left))}
+              {!left &&
+                (gross === adj.credited ? " · Avoir total" : " · Payée")}
             </p>
           )}
         </div>
+        {d.serviceDate && <p>Livraison ou prestation le {fr(d.serviceDate)}</p>}
+        {d.exemption && <p>TVA · {d.exemption}</p>}
         {d.issuer.regime === "CGU" && <p>Contribution globale unique</p>}
         <p className="whitespace-pre-wrap">{d.note}</p>
         {d.voidDate && (
@@ -423,10 +524,140 @@ export function Detail({
         )}
       </section>
       <div className="hide">
-        <h3>Reste dû · {money(left)}</h3>
+        {!d.voidDate && (
+          <>
+            <h3>
+              {left < 0 ? "À rembourser" : "Reste dû"} · {money(Math.abs(left))}
+            </h3>
+            {d.credits?.map((x) => (
+              <button
+                key={x.number}
+                className="soft"
+                onClick={() => choose(x.number)}
+              >
+                {x.number} · {money(x.ht + x.tax)} · Voir / PDF
+              </button>
+            ))}
+            {d.refunds?.map((x) => (
+              <p key={x.reference}>
+                Remboursement {x.reference} · {fr(x.date)} · {money(x.value)}
+              </p>
+            ))}
+            {ht > adj.creditedHT && (
+              <details>
+                <summary>Émettre ou enregistrer un avoir</summary>
+                <form
+                  className="grid2"
+                  key={adj.credited}
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    const f = new FormData(e.currentTarget);
+                    if (confirm("Valider définitivement cet avoir ?"))
+                      void save({
+                        type: "credit",
+                        id: d.id,
+                        date: String(f.get("date")),
+                        ht: Number(f.get("ht")),
+                        reason: String(f.get("reason")),
+                        source: String(f.get("source") ?? ""),
+                      });
+                  }}
+                >
+                  <label>
+                    Date
+                    <input
+                      name="date"
+                      required
+                      type="date"
+                      defaultValue={today()}
+                      max={today()}
+                    />
+                  </label>
+                  <label>
+                    Montant hors taxe
+                    <input
+                      name="ht"
+                      required
+                      type="number"
+                      min="1"
+                      max={ht - adj.creditedHT}
+                      defaultValue={ht - adj.creditedHT}
+                    />
+                  </label>
+                  <label>
+                    Prestation ou article et motif
+                    <input name="reason" required />
+                  </label>
+                  {d.purchase && (
+                    <label>
+                      Avoir fournisseur
+                      <input required name="source" />
+                    </label>
+                  )}
+                  <button>Valider l’avoir</button>
+                </form>
+              </details>
+            )}
+            {left < 0 && (
+              <form
+                key={left}
+                className="grid2"
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  const f = new FormData(e.currentTarget);
+                  void save({
+                    type: "refund",
+                    id: d.id,
+                    refund: {
+                      date: String(f.get("date")),
+                      value: Number(f.get("value")),
+                      account: f.get("account") as "521",
+                      reference: String(f.get("reference")),
+                    },
+                  });
+                }}
+              >
+                <label>
+                  Date
+                  <input
+                    name="date"
+                    type="date"
+                    required
+                    defaultValue={today()}
+                    max={today()}
+                  />
+                </label>
+                <label>
+                  Remboursement
+                  <input
+                    type="number"
+                    name="value"
+                    required
+                    min="1"
+                    max={-left}
+                    defaultValue={-left}
+                  />
+                </label>
+                <label>
+                  Référence
+                  <input name="reference" required />
+                </label>
+                <select name="account">
+                  <option value="521">Banque</option>
+                  <option value="5711">Caisse</option>
+                  <option value="552">Mobile</option>
+                </select>
+                <button>Enregistrer le remboursement</button>
+              </form>
+            )}
+          </>
+        )}
         {d.payments.map((p, i) => (
           <p key={i}>
-            {fr(p.date)} · Compte {p.account} · {money(p.value)}
+            {fr(p.date)} · Compte {p.account} · {money(p.value)}{" "}
+            {p.retained
+              ? " · Retenue " + money(p.retained) + " · " + p.certificate
+              : ""}
             {p.reversal ? (
               " · Extourné le " +
               fr(p.reversal.date) +
@@ -437,7 +668,7 @@ export function Detail({
                 className="soft"
                 onClick={() => {
                   const reason = prompt(
-                    "Annuler ce règlement par une écriture inverse à la date du jour. Motif obligatoire",
+                    "Annuler ce règlement par une écriture négative à la date du jour. Motif obligatoire",
                   );
                   if (reason?.trim())
                     void save({
@@ -453,7 +684,7 @@ export function Detail({
             )}
           </p>
         ))}
-        {!!left && (
+        {left > 0 && !d.voidDate && (
           <form
             key={left}
             onSubmit={async (e) => {
@@ -476,10 +707,12 @@ export function Detail({
               await save({
                 type: "pay",
                 confirmRepeat: repeated,
+                retained: Number(f.get("retained")),
+                certificate: String(f.get("certificate")),
                 id: d.id,
                 value: Number(f.get("value")),
                 date: String(f.get("date")),
-                account: f.get("account") as "521" | "571" | "55",
+                account: f.get("account") as "521" | "5711" | "552",
               });
             }}
           >
@@ -496,7 +729,7 @@ export function Detail({
                 />
               </label>
               <label>
-                Montant
+                Montant net versé
                 <input
                   name="value"
                   type="number"
@@ -510,15 +743,23 @@ export function Detail({
                 Trésorerie
                 <select name="account">
                   <option value="521">Banque</option>
-                  <option value="571">Caisse</option>
-                  <option value="55">Monnaie électronique</option>
+                  <option value="5711">Caisse en FCFA</option>
+                  <option value="552">Monnaie électronique mobile</option>
                 </select>
+              </label>
+              <label>
+                Retenue justifiée, si applicable
+                <input type="number" name="retained" min="0" max={left} />
+              </label>
+              <label>
+                Référence de l’attestation
+                <input name="certificate" />
               </label>
               <button>Enregistrer le règlement</button>
             </div>
           </form>
         )}
-        {!d.voidDate && !paid && (
+        {!d.voidDate && !paid && !adj.credited && (
           <button
             className="soft"
             onClick={() => {

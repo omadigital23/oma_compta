@@ -1,6 +1,9 @@
 import { useState, type ReactNode } from "react";
 import {
+  plan,
   balance,
+  periodBalance,
+  nextDay,
   journal,
   schedule,
   sum,
@@ -64,6 +67,7 @@ export function Assets({ c, save }: { c: Company; save: Save }) {
                 years: Number(f.get("years")),
                 value: Number(f.get("value")),
                 residual: Number(f.get("residual")),
+                component: String(f.get("component")),
                 posted: [],
               },
             })
@@ -74,9 +78,14 @@ export function Assets({ c, save }: { c: Company; save: Save }) {
         }}
       >
         <h2>Amortissement linéaire</h2>
+        <label>
+          Composant ou référence du bien principal
+          <input name="component" defaultValue={item?.component} />
+        </label>
         <p>
-          Prorata en jours réels. Enregistrez l’acquisition séparément au
-          journal. Les dotations sont à valider après chaque fin d’année.
+          Prorata en jours réels. Utilisez une fiche par composant et validez
+          l’acquisition une seule fois. Les dotations sont à valider après
+          chaque fin d’année.
         </p>
         <div className="grid2">
           <label>
@@ -147,8 +156,149 @@ export function Assets({ c, save }: { c: Company; save: Save }) {
       </form>
       {c.assets.map((a, index) => (
         <section key={index}>
-          <h2>{a.name}</h2>
-          {!a.posted.length && editing === undefined && (
+          <h2>
+            {a.name} · {a.component}
+          </h2>
+          {a.events?.map((x, i) => (
+            <p key={i}>
+              {fr(x.date)} · {x.label} ·{" "}
+              {x.items
+                .map((t) => t.debit + " / " + t.credit + " " + money(t.value))
+                .join(" · ")}
+            </p>
+          ))}
+          {!a.events?.some((x) => x.kind === "cession") && (
+            <details className="hide">
+              <summary>Acquisition, dépréciation ou cession</summary>
+              <p>
+                Pour une cession, vérifiez les dotations déjà passées et les
+                régularisations de l’exercice. La créance 485 se règle au
+                journal.
+              </p>
+              <form
+                className="grid2"
+                onSubmit={async (e) => {
+                  e.preventDefault();
+                  const form = e.currentTarget,
+                    f = new FormData(form),
+                    kind = f.get("kind") as
+                      "acquisition" | "depreciation" | "cession",
+                    value = Number(f.get("value")),
+                    tax = Number(f.get("tax")),
+                    date = String(f.get("date"));
+                  const dot = sum(
+                      schedule(a)
+                        .filter((r) => a.posted.includes(r.year))
+                        .map((r) => r.value),
+                    ),
+                    loss = sum(
+                      (a.events ?? [])
+                        .filter((x) => x.kind === "depreciation")
+                        .map((x) => x.items[0].value),
+                    ),
+                    imp = "29" + a.account.slice(1);
+                  if (
+                    (kind === "depreciation" && tax) ||
+                    (kind === "acquisition" && value)
+                  )
+                    return alert(
+                      "Indiquez uniquement la TVA pour l’acquisition et uniquement la perte pour la dépréciation.",
+                    );
+                  const items = (
+                    kind === "acquisition"
+                      ? [
+                          { debit: a.account, credit: "481", value: a.value },
+                          { debit: "4451", credit: "481", value: tax },
+                        ]
+                      : kind === "depreciation"
+                        ? [{ debit: "6914", credit: imp, value }]
+                        : [
+                            {
+                              debit: "28" + a.account.slice(1),
+                              credit: a.account,
+                              value: dot,
+                            },
+                            { debit: imp, credit: a.account, value: loss },
+                            {
+                              debit: "812",
+                              credit: a.account,
+                              value: a.value - dot - loss,
+                            },
+                            { debit: "485", credit: "822", value },
+                            { debit: "485", credit: "4431", value: tax },
+                          ]
+                  ).filter((i) => i.value);
+                  if (
+                    items.length &&
+                    confirm(
+                      "Valider ces écritures ? " +
+                        items
+                          .map(
+                            (i) =>
+                              i.debit +
+                              " / " +
+                              i.credit +
+                              " · " +
+                              money(i.value),
+                          )
+                          .join(", "),
+                    ) &&
+                    (await save({
+                      type: "assetEvent",
+                      index,
+                      event: {
+                        date,
+                        kind,
+                        label: String(f.get("label")),
+                        items,
+                      },
+                    }))
+                  )
+                    form.reset();
+                }}
+              >
+                <label>
+                  Opération
+                  <select name="kind">
+                    {!a.events?.length && (
+                      <option value="acquisition">
+                        Acquisition au coût de la fiche
+                      </option>
+                    )}
+                    <option value="depreciation">Dépréciation</option>
+                    <option value="cession">
+                      Cession hors activités ordinaires
+                    </option>
+                  </select>
+                </label>
+                <label>
+                  Date
+                  <input
+                    name="date"
+                    type="date"
+                    required
+                    min={a.date}
+                    max={today()}
+                    defaultValue={today()}
+                  />
+                </label>
+                <label>
+                  Pièce et motif
+                  <input required name="label" />
+                </label>
+                <label>
+                  Perte ou prix de cession HT
+                  <input name="value" type="number" min="0" defaultValue="0" />
+                </label>
+                <label>
+                  TVA applicable
+                  <input name="tax" type="number" min="0" defaultValue="0" />
+                </label>
+                <button>Contrôler et valider</button>
+              </form>
+            </details>
+          )}
+          {!a.events?.length && !a.posted.length && editing === undefined && (
             <div className="bar hide">
               <button
                 className="soft"
@@ -185,25 +335,35 @@ export function Assets({ c, save }: { c: Company; save: Save }) {
               "Valeur nette",
               "Journal",
             ]}
-            rows={schedule(a).map((r) => [
-              r.year,
-              money(r.value),
-              money(r.total),
-              money(r.book),
-              a.posted.includes(r.year) ? (
-                "Validée"
-              ) : editing === undefined &&
-                r.year + "-12-31" <= today() &&
-                r.value ? (
-                <button
-                  onClick={() => save({ type: "post", index, year: r.year })}
-                >
-                  Comptabiliser
-                </button>
-              ) : (
-                "Prévision"
-              ),
-            ])}
+            rows={schedule(a)
+              .filter(
+                (r) =>
+                  !a.events?.some(
+                    (x) =>
+                      x.kind === "cession" &&
+                      x.date <= r.year + "-12-31" &&
+                      !a.posted.includes(r.year),
+                  ),
+              )
+              .map((r) => [
+                r.year,
+                money(r.value),
+                money(r.total),
+                money(r.book),
+                a.posted.includes(r.year) ? (
+                  "Validée"
+                ) : editing === undefined &&
+                  r.year + "-12-31" <= today() &&
+                  r.value ? (
+                  <button
+                    onClick={() => save({ type: "post", index, year: r.year })}
+                  >
+                    Comptabiliser
+                  </button>
+                ) : (
+                  "Prévision"
+                ),
+              ])}
           />
         </section>
       ))}
@@ -219,6 +379,14 @@ export function Reports({ c, save }: { c: Company; save: Save }) {
       (r) => (!from || r.date >= from) && (!to || r.date <= to),
     ),
     b = balance(rows);
+  const general = from && to && from > to ? [] : periodBalance(all, from, to);
+  const last = c.closures?.at(-1)?.through;
+  const first = last ? nextDay(last) : all[0]?.date;
+  const through = first
+    ? new Date(Date.UTC(+first.slice(0, 4), +first.slice(5, 7), 0))
+        .toISOString()
+        .slice(0, 10)
+    : "";
   const net = (prefix: string) =>
     sum(b.filter((x) => x.code.startsWith(prefix)).map((x) => x.net));
   const ledger = rows.filter((r) => [r.debit, r.credit].includes(code));
@@ -227,6 +395,41 @@ export function Reports({ c, save }: { c: Company; save: Save }) {
       ?.net ?? 0;
   return (
     <>
+      <details className="hide">
+        <summary>
+          Clôture mensuelle {last ? "· jusqu’au " + fr(last) : ""}
+        </summary>
+        <p>
+          Le verrouillage est irréversible. Vérifiez le journal, les pièces et
+          la balance. Les opérations tardives seront reportées au premier jour
+          ouvert avec leur date d’origine. La clôture de décembre solde les
+          comptes de résultat après validation de l’inventaire et des notes dans
+          Exercice.
+        </p>
+        {through && through < today() ? (
+          <button
+            onClick={() => {
+              if (
+                confirm(
+                  "Verrouiller définitivement le journal jusqu’au " +
+                    fr(through) +
+                    " inclus ?",
+                )
+              )
+                void save({ type: "closeMonth", through });
+            }}
+          >
+            Clôturer au {fr(through)}
+          </button>
+        ) : (
+          <p>Aucun mois terminé à clôturer.</p>
+        )}
+        {c.closures?.map((x) => (
+          <p key={x.through}>
+            Période au {fr(x.through)} · clôturée le {fr(x.recorded)}
+          </p>
+        ))}
+      </details>
       <details className="hide">
         <summary>+ Saisir une écriture manuelle</summary>
         <form
@@ -266,11 +469,30 @@ export function Reports({ c, save }: { c: Company; save: Save }) {
             </label>
             <label>
               Compte au débit
-              <input required pattern="[1-8][0-9]{1,9}" name="debit" />
+              <datalist id="plan">
+                {Object.entries({ ...plan, ...c.accounts }).map(
+                  ([code, label]) => (
+                    <option key={code} value={code}>
+                      {label}
+                    </option>
+                  ),
+                )}
+              </datalist>
+              <input
+                list="plan"
+                required
+                pattern="[1-8][0-9]{1,9}"
+                name="debit"
+              />
             </label>
             <label>
               Compte au crédit
-              <input required pattern="[1-8][0-9]{1,9}" name="credit" />
+              <input
+                required
+                pattern="[1-8][0-9]{1,9}"
+                list="plan"
+                name="credit"
+              />
             </label>
             <label>
               Montant FCFA
@@ -330,21 +552,32 @@ export function Reports({ c, save }: { c: Company; save: Save }) {
         </label>
       </div>
       <section>
-        <h2>Balance des mouvements</h2>
+        <h2>Balance générale</h2>
+        <p>
+          {from ? "Du " + fr(from) : "Depuis la première écriture"} ·{" "}
+          {to ? "Au " + fr(to) : "Toutes dates"} · FCFA
+        </p>
+        {from && to && from > to && (
+          <p role="alert">Corrigez les dates de la période.</p>
+        )}
         <Table
           headers={[
             "Compte",
-            "Débit",
-            "Crédit",
-            "Solde débiteur",
-            "Solde créditeur",
+            "Ouverture D",
+            "Ouverture C",
+            "Mouvements D",
+            "Mouvements C",
+            "Clôture D",
+            "Clôture C",
           ]}
-          rows={b.map((x) => [
+          rows={general.map((x) => [
             x.code,
+            money(Math.max(0, x.initial)),
+            money(Math.max(0, -x.initial)),
             money(x.debit),
             money(x.credit),
-            money(Math.max(x.net, 0)),
-            money(Math.max(-x.net, 0)),
+            money(Math.max(0, x.closing)),
+            money(Math.max(0, -x.closing)),
           ])}
         />
         <h3>
@@ -352,9 +585,16 @@ export function Reports({ c, save }: { c: Company; save: Save }) {
           {money(sum(b.map((x) => x.credit)))}
         </h3>
         <p>
-          TVA facturée {money(-net("443"))} · TVA récupérable{" "}
+          Mouvements comptables indicatifs, hors calcul de déclaration. TVA
+          facturée {money(-net("443"))} · TVA enregistrée en 445{" "}
           {money(net("445"))} · Produits moins charges (classes 7 et 6){" "}
-          {money(-net("7") - net("6"))}
+          {money(
+            -sum(
+              balance(rows.filter((r) => !r.closing))
+                .filter((x) => /^[67]/.test(x.code))
+                .map((x) => x.net),
+            ),
+          )}
         </p>
       </section>
       <section>
@@ -374,9 +614,17 @@ export function Reports({ c, save }: { c: Company; save: Save }) {
           </p>
         )}
         <Table
-          headers={["Date", "Pièce", "Débit", "Crédit", "Montant"]}
+          headers={[
+            "Date comptable",
+            "Date d’origine",
+            "Pièce",
+            "Débit",
+            "Crédit",
+            "Montant",
+          ]}
           rows={(code ? ledger : rows).map((r) => [
             fr(r.date),
+            r.originalDate ? fr(r.originalDate) : "—",
             r.label,
             r.debit,
             r.credit,

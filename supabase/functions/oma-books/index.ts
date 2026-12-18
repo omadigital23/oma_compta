@@ -45,6 +45,25 @@ Deno.serve(async (req: Request) => {
   const view = (data: unknown) =>
     Response.json(data, { headers: { "Cache-Control": "private, no-store" } });
   if (body?.read === true) return view(state);
+  const bucket = "oma-evidence";
+  const files = db.storage.from(bucket);
+  if (typeof body?.download === "string") {
+    const hash = body.download;
+    if (
+      !/^[a-f0-9]{64}$/.test(hash) ||
+      !state.companies.some((c: { evidence?: { hash: string }[] }) =>
+        c.evidence?.some((x) => x.hash === hash),
+      )
+    )
+      return error("Pièce absente.", 404);
+    const { data } = await files.download(user.id + "/" + hash);
+    if (!data) return error("Fichier indisponible.", 404);
+    const bytes = new Uint8Array(await data.arrayBuffer());
+    let raw = "";
+    for (let i = 0; i < bytes.length; i += 8192)
+      raw += String.fromCharCode(...bytes.subarray(i, i + 8192));
+    return view({ content: btoa(raw) });
+  }
   const parsed = payload.safeParse(body);
   if (!parsed.success)
     return error("Vérifiez les champs obligatoires et les montants.", 400);
@@ -75,6 +94,37 @@ Deno.serve(async (req: Request) => {
   const next = { companies, revision: state.revision + 1 };
   if (new TextEncoder().encode(JSON.stringify(next)).length > 4000000)
     return error("Capacité atteinte. Contactez l’administrateur.", 413);
+  const op = parsed.data.action;
+  if (op.type === "evidence") {
+    let bytes: Uint8Array<ArrayBuffer>;
+    try {
+      bytes = Uint8Array.from(atob(op.content), (x) => x.charCodeAt(0));
+    } catch {
+      return error("Fichier invalide.", 400);
+    }
+    const hash = Array.from(
+      new Uint8Array(await crypto.subtle.digest("SHA-256", bytes)),
+      (x) => x.toString(16).padStart(2, "0"),
+    ).join("");
+    if (op.item.size !== bytes.length || op.item.hash !== hash)
+      return error("Empreinte invalide.", 400);
+    let info = await db.storage.getBucket(bucket);
+    if (!info.data) {
+      await db.storage.createBucket(bucket, {
+        public: false,
+        fileSizeLimit: 2000000,
+      });
+      info = await db.storage.getBucket(bucket);
+    }
+    if (!info.data || info.data.public)
+      return error("Archivage privé indisponible.", 503);
+    const { error: failed } = await files.upload(user.id + "/" + hash, bytes, {
+      contentType: "application/octet-stream",
+      upsert: false,
+    });
+    if (failed && !(await files.exists(user.id + "/" + hash)).data)
+      return error("Échec du stockage.", 503);
+  }
   const saved = await db
     .from("oma_books")
     .insert({ ...next, owner_id: user.id, operation: parsed.data.action.type });
