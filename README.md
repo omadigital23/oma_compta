@@ -13,6 +13,12 @@ Le projet Supabase OMA Compta (Paris, kqgtpwphbeinefosszui) dispose déjà des d
 5. Vérifier le refus d’un second compte, la création d’un dossier, les brouillons, la validation, le PDF A4, le paiement partiel et le solde sur un autre appareil en préproduction. Contrôler le refus des modifications concurrentes et la persistance après reconnexion. Ne pas créer de factures de test en production.
 ## Utilisation
 
+Le tableau de bord centralise les indicateurs du dossier. Dans Ventes, créer un client puis préparer un devis ou une pro forma. La conversion crée un brouillon à relire avant validation. Les relances se préparent à partir des échéances et l’utilisateur envoie le message depuis sa messagerie. Achats regroupe les fournisseurs et leurs factures.
+
+Dans Trésorerie, comparer les mouvements de banque avec le relevé CSV et contrôler chaque pointage. La caisse est consultable séparément. Comptabilité donne accès au journal, au grand livre, à la balance et au plan. Le classeur Excel exporté est un fichier de travail.
+
+Dans Archives, activer les copies locales dans Chrome ou Edge à chaque session. Choisir un dossier privé sur un support indépendant et conserver le mot de passe séparément. Ces copies chiffrées dépendent du navigateur ouvert et de l’accès en écriture au dossier. Vérifier leur présence après une modification.
+
 Consulter [la revue comptable et les limites des états préparatoires](REVUE-SYSCOHADA.md). Les justificatifs sont enregistrés séparément dans le bucket privé oma-evidence créé au premier dépôt. Exporter les fichiers séparément de la sauvegarde JSON.
 
 - Créer une société avec son NINEA, son adresse et son régime vérifié. Sélectionner ensuite le dossier dans le menu. Aucun partage entre comptes utilisateurs. Le compte autorisé accède à tous ses dossiers.

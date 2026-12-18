@@ -2,6 +2,10 @@
 
 ## Suivi après corrections
 
+Le plan reprend les 1 339 entrées de la [nomenclature SYSCOHADA révisée](https://plan-comptable-ohada.com/nouvelle-norme-2016/plan-comptable-syscohada.html). Les écritures manuelles utilisent les classes 1 à 8. Contrôler les subdivisions utilisées et le classement des comptes propres au dossier.
+
+Le bilan, le résultat, les flux et les notes servent à préparer les états annuels. Vérifier les écarts, les comparatifs, les reclassements et les tableaux annexes requis. Utiliser le modèle officiel applicable pour le dépôt suivant le [guide SEN-ETAFI](https://sen-etafi.dgid.sn/assets/guide/sen-etafi_guide%20d%27utilisation_contribuable.pdf). L’export Excel ne réalise ni la certification ni le dépôt.
+
 La grille ci-dessous décrit le diagnostic initial. Les changements suivants le complètent.
 
 - **Facturation.** Date de prestation, reprise de numérotation sur dossier vide, avoirs partiels et totaux imprimables, remboursements, avances sur services, retenues et références de récépissés. Le règlement saisi est le net versé. Une retenue exige une attestation. Les taux, l’éligibilité et les justificatifs restent à contrôler.

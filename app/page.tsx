@@ -1,10 +1,16 @@
 "use client";
+import { Business } from "./business";
+import { Treasury } from "./treasury";
+import { AutoBackup } from "./automatic";
 import { Backup } from "./backup";
 import { Security } from "./security";
 import Image from "next/image";
 import { useState, useEffect } from "react";
 import { createClient } from "@supabase/supabase-js";
 import {
+  LayoutDashboard,
+  Wallet,
+  FileChartColumn,
   Building2,
   ReceiptText,
   ShoppingBag,
@@ -36,23 +42,38 @@ const auth =
     : null;
 const menu = [
   "Factures",
-  "Achats",
-  "Comptabilité",
+  "Factures fournisseurs",
+  "Journal",
   "Immobilisations",
-  "Sociétés",
-  "Exercice",
+  "Paramètres et sociétés",
+  "États financiers",
   "Fiscalité",
   "Archives",
+  "Tableau de bord",
+  "Clients",
+  "Fournisseurs",
+  "Devis",
+  "Pro forma",
+  "Avoirs",
+  "Relances",
+  "Banque",
+  "Caisse",
+  "Rapprochement bancaire",
+  "Plan comptable",
+  "Grand livre",
+  "Balance",
 ];
-const icons = [
-  ReceiptText,
-  ShoppingBag,
-  BookOpen,
-  ChartNoAxesCombined,
-  Building2,
-  BookOpen,
-  ReceiptText,
-  ShieldCheck,
+const groups = [
+  { label: "Tableau de bord", icon: LayoutDashboard, pages: [8] },
+  { label: "Ventes", icon: ReceiptText, pages: [0, 9, 11, 12, 13, 14] },
+  { label: "Achats", icon: ShoppingBag, pages: [1, 10] },
+  { label: "Trésorerie", icon: Wallet, pages: [15, 16, 17] },
+  { label: "Comptabilité", icon: BookOpen, pages: [2, 19, 20, 18] },
+  { label: "Immobilisations", icon: ChartNoAxesCombined, pages: [3] },
+  { label: "États financiers", icon: FileChartColumn, pages: [5] },
+  { label: "Fiscalité", icon: ReceiptText, pages: [6] },
+  { label: "Archives", icon: ShieldCheck, pages: [7] },
+  { label: "Paramètres et sociétés", icon: Building2, pages: [4] },
 ];
 type State = { companies: Company[]; revision: number };
 function status(d: Doc) {
@@ -70,6 +91,7 @@ export default function Page() {
     [query, search] = useState(""),
     [filter, filterBy] = useState(""),
     [editing, edit] = useState(false);
+  const group = groups.find((g) => g.pages.includes(page))!;
   function go(p: number) {
     show(p);
     open(undefined);
@@ -144,13 +166,13 @@ export default function Page() {
       const data = await res.json();
       if (res.status === 401 || res.status === 403) {
         set(undefined);
-        go(0);
+        go(8);
       }
       if (!res.ok) throw Error(data.message || "Enregistrement impossible.");
       set(data);
       if (!action || action.type === "removeEmpty") {
         choose(0);
-        go(0);
+        go(8);
       }
       if (action?.type === "save") {
         filterBy("");
@@ -160,7 +182,7 @@ export default function Page() {
 
       if (action?.type === "create") {
         choose(data.companies.length - 1);
-        go(0);
+        go(8);
       }
       if (action?.type === "edit") edit(false);
       if (!data.companies.length) {
@@ -345,7 +367,7 @@ export default function Page() {
               onChange={(e) => {
                 if (!leave()) return;
                 choose(+e.target.value);
-                go(0);
+                go(8);
               }}
             >
               {state.companies.map((x, i) => (
@@ -356,19 +378,20 @@ export default function Page() {
             </select>
           )}
           <nav>
-            {menu.map((m, i) => {
-              const Icon = icons[i];
+            {groups.map((g) => {
+              const Icon = g.icon;
               return (
                 <button
-                  key={m}
-                  disabled={!c && i !== 4}
-                  className={i === page ? "active" : ""}
+                  key={g.label}
+                  disabled={!c && g.pages[0] !== 4}
+                  className={group === g ? "active" : ""}
+                  aria-current={group === g ? "page" : undefined}
                   onClick={() => {
-                    if (leave()) go(i);
+                    if (leave()) go(g.pages[0]);
                   }}
                 >
                   <Icon size={18} />
-                  {m}
+                  {g.label}
                 </button>
               );
             })}
@@ -423,7 +446,65 @@ export default function Page() {
               <button onClick={() => window.print()}>Imprimer / PDF</button>
             )}
           </header>
+          {c && group.pages.length > 1 && (
+            <div className="subnav hide">
+              {group.pages.map((p) => (
+                <button
+                  key={p}
+                  className={p === page ? "" : "soft"}
+                  onClick={() => {
+                    if (leave()) go(p);
+                  }}
+                >
+                  {menu[p]}
+                </button>
+              ))}
+            </div>
+          )}
           {alert}
+          {c && (
+            <div className="bar hide">
+              <button
+                className="soft"
+                onClick={async () => {
+                  try {
+                    await (await import("./excel")).exportBooks(c);
+                  } catch {
+                    window.alert(
+                      "Export impossible. Vérifiez la connexion puis réessayez.",
+                    );
+                  }
+                }}
+              >
+                Exporter le dossier Excel
+              </button>
+            </div>
+          )}
+          {c && ((page >= 8 && page <= 14) || page === 18) && (
+            <Business
+              key={index + "-" + page}
+              page={page}
+              c={c}
+              save={request}
+              visit={(p, d) => {
+                go(p);
+                open(d);
+              }}
+            />
+          )}
+          {c && page >= 15 && page <= 17 && (
+            <Treasury
+              key={index + "-" + page}
+              c={c}
+              page={page}
+              save={request}
+            />
+          )}
+          <AutoBackup
+            state={state}
+            fetchFile={fetchFile}
+            visible={page === 4}
+          />
           {page === 4 && (
             <>
               {auth && <Security auth={auth} />}
@@ -465,7 +546,16 @@ export default function Page() {
                     >
                       Exporter en JSON non chiffré (sans fichiers)
                     </button>
-                    {!c.docs.length &&
+                    {!c.offers?.length &&
+                      !c.contacts?.length &&
+                      !c.statements?.length &&
+                      !c.opening &&
+                      !c.advances?.length &&
+                      !c.accounts &&
+                      !c.yearInfo?.length &&
+                      !c.fiscal?.length &&
+                      !c.evidence?.length &&
+                      !c.docs.length &&
                       !c.entries.length &&
                       !c.assets.length && (
                         <button
@@ -629,7 +719,7 @@ export default function Page() {
               </form>
             </>
           )}
-          {c && page >= 5 && (
+          {c && page >= 5 && page <= 7 && (
             <Workspace
               key={index + "-" + page}
               c={c}
@@ -639,7 +729,9 @@ export default function Page() {
               bytes={new TextEncoder().encode(JSON.stringify(state)).length}
             />
           )}
-          {c && page === 2 && <Reports c={c} save={request} />}
+          {c && [2, 19, 20].includes(page) && (
+            <Reports key={page} page={page} c={c} save={request} />
+          )}
           {c && page === 3 && <Assets c={c} save={request} />}
           {c &&
             page < 2 &&

@@ -31,12 +31,14 @@ export function fresh(c: Company, purchase: boolean): Doc {
   };
 }
 export function Editor({
+  kind,
   existing,
   initial,
   c,
   save,
   close,
 }: {
+  kind?: "Devis" | "Pro forma";
   existing: boolean;
   initial: Doc;
   c: Company;
@@ -52,9 +54,10 @@ export function Editor({
   const { ht, tax, gross } = totals(d);
   const parties = [
     ...new Map(
-      c.docs
-        .filter((x) => x.purchase === d.purchase)
-        .map((x) => [x.party.name, x.party]),
+      [
+        ...c.docs.filter((x) => x.purchase === d.purchase).map((x) => x.party),
+        ...(c.contacts ?? []).filter((x) => x.purchase === d.purchase),
+      ].map((x) => [x.name, x] as const),
     ).values(),
   ];
   const vat = c.profile.regime === "TVA";
@@ -62,6 +65,10 @@ export function Editor({
     <form
       onSubmit={async (e) => {
         e.preventDefault();
+        if (kind) {
+          if (await save({ type: "offer", doc: d, kind })) close();
+          return;
+        }
         const issue =
           (e.nativeEvent as SubmitEvent).submitter?.getAttribute("value") ===
           "issue";
@@ -79,11 +86,12 @@ export function Editor({
     >
       <div className="bar">
         <h2>
-          {existing
-            ? "Modifier le brouillon"
-            : d.purchase
-              ? "Facture fournisseur"
-              : "Nouvelle facture"}
+          {kind ??
+            (existing
+              ? "Modifier le brouillon"
+              : d.purchase
+                ? "Facture fournisseur"
+                : "Nouvelle facture")}
         </h2>
         <button
           type="button"
@@ -179,7 +187,7 @@ export function Editor({
           </select>
         </label>
         <label>
-          Date de facture
+          {kind ? "Date du document" : "Date de facture"}
           <input
             required
             type="date"
@@ -194,7 +202,7 @@ export function Editor({
           />
         </label>
         <label>
-          Échéance
+          {kind ? "Validité jusqu’au" : "Échéance"}
           <input
             required
             min={d.date}
@@ -295,7 +303,7 @@ export function Editor({
             }
           />
         </label>
-        {c.advances?.length ? (
+        {!kind && c.advances?.length ? (
           <label>
             Avance sur prestation
             <select
@@ -337,7 +345,7 @@ export function Editor({
         <h2>Total {money(gross)}</h2>
       </div>
       <div className="bar">
-        {existing && (
+        {!kind && existing && (
           <button
             className="soft"
             type="button"
@@ -352,12 +360,18 @@ export function Editor({
           </button>
         )}
         <button className="soft">
-          {existing ? "Mettre à jour" : "Sauver le brouillon"}
+          {kind
+            ? "Enregistrer · " + kind
+            : existing
+              ? "Mettre à jour"
+              : "Sauver le brouillon"}
         </button>
-        {!d.purchase &&
-        (!c.profile.invoicing ||
-          c.profile.invoicing === "pending" ||
-          !c.profile.fiscalBasis?.trim()) ? (
+        {kind ? (
+          <p>Sans écriture comptable</p>
+        ) : !d.purchase &&
+          (!c.profile.invoicing ||
+            c.profile.invoicing === "pending" ||
+            !c.profile.fiscalBasis?.trim()) ? (
           <p>
             Validation en attente. Enregistrez votre brouillon, puis complétez
             la vérification fiscale dans Sociétés.

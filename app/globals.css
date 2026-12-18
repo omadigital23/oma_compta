@@ -578,3 +578,89 @@ th {
     max-width: 80%;
   }
 }
+
+.subnav {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+  margin: 16px 0;
+  padding: 8px;
+  background: white;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+}
+.subnav button {
+  padding: 9px 14px;
+}
+aside button svg {
+  flex-shrink: 0;
+}
+.shell main {
+  min-width: 0;
+}
+.grid2 > * {
+  min-width: 0;
+}
+.chart {
+  height: 195px;
+  display: flex;
+  gap: 6px;
+  align-items: end;
+  justify-content: space-around;
+  font-size: 12px;
+  overflow: auto;
+}
+.chart > div {
+  flex: 1;
+  text-align: center;
+  color: #485e77;
+  min-width: 27px;
+}
+.chart > div > div {
+  display: flex;
+  align-items: end;
+  justify-content: center;
+  gap: 3px;
+  height: 150px;
+  border-bottom: 1px solid var(--line);
+  background: repeating-linear-gradient(
+    0deg,
+    #eff3f9 0 1px,
+    transparent 1px 50px
+  );
+}
+.chart i {
+  display: block;
+  width: 34%;
+  max-width: 26px;
+  border-radius: 5px 5px 0 0;
+  background: #1d4ed8;
+}
+.chart i + i {
+  background: #e68824;
+}
+.sheet {
+  margin-bottom: 14px;
+}
+.sheet td:not(:nth-child(2)) {
+  text-align: right;
+}
+.sheet td:nth-child(2) {
+  white-space: normal;
+  min-width: 175px;
+}
+@media print {
+  .sheet {
+    display: block !important;
+  }
+  .sheet::details-content {
+    content-visibility: visible;
+  }
+  .sheet summary {
+    background: none;
+    color: black;
+  }
+  .chart {
+    print-color-adjust: exact;
+  }
+}

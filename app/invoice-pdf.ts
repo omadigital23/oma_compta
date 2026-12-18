@@ -28,7 +28,14 @@ export function invoicePdf(d: Doc, logo: string) {
     t = totals(d),
     a = adjustments(d),
     vat = i.regime === "TVA",
-    title = d.purchase ? "ACHAT" : "FACTURE";
+    offer = d.number.startsWith("DV-") || d.number.startsWith("PF-"),
+    title = offer
+      ? d.number.startsWith("DV-")
+        ? "DEVIS"
+        : "PRO FORMA"
+      : d.purchase
+        ? "ACHAT"
+        : "FACTURE";
   const rule: Content = {
     canvas: [
       {
@@ -65,7 +72,7 @@ export function invoicePdf(d: Doc, logo: string) {
     pair("TVA " + d.rate + " %", t.tax);
   }
   pair(vat || i.regime === "CGU" ? "Total TTC" : "Total", t.gross, true);
-  if (!d.voidDate) {
+  if (!offer && !d.voidDate) {
     if (a.credited) pair("Avoirs", a.credited);
     if (d.prepaid) pair("Avance", d.prepaid);
     if (a.retained) pair("Retenue", a.retained);
@@ -74,6 +81,7 @@ export function invoicePdf(d: Doc, logo: string) {
     pair(t.left < 0 ? "À rembourser" : "Reste dû", Math.abs(t.left));
   }
   const notes = [
+    offer && "Document commercial provisoire · Ne vaut pas facture.",
     !d.purchase &&
       i.invoicing === "external" &&
       "Document de gestion · Facturation électronique à traiter sur le dispositif externe.",
@@ -168,7 +176,7 @@ export function invoicePdf(d: Doc, logo: string) {
             stack: [
               tag("DATES ET RÉFÉRENCES"),
               "Émission   " + date(d.date),
-              "Échéance   " + date(d.due),
+              (offer ? "Validité   " : "Échéance   ") + date(d.due),
               d.serviceDate
                 ? "Prestation / livraison   " + date(d.serviceDate)
                 : "",

@@ -1,6 +1,7 @@
 import { useState, type FormEvent } from "react";
 import {
   annual,
+  annexes,
   vatMonth,
   plan,
   company,
@@ -10,6 +11,7 @@ import {
   type Company,
 } from "@/lib/books";
 import { money, fr, today, type Save } from "./documents";
+import { forms } from "@/lib/forms";
 import { Table } from "./reports";
 function download(value: unknown, file: string) {
   const a = document.createElement("a");
@@ -421,7 +423,8 @@ export function Workspace({
     );
   }
 
-  const n = annual(c, year),
+  const fiscalForms = forms(c, year),
+    n = annual(c, year),
     p = annual(c, year - 1),
     info = c.yearInfo?.find((x) => x.year === year),
     locked = (c.closures?.at(-1)?.through ?? "") >= year + "-12-31";
@@ -482,23 +485,7 @@ export function Workspace({
             </form>
           </details>
         )}
-      <details className="hide">
-        <summary>Plan des comptes du dossier</summary>
-        <form
-          className="grid2"
-          onSubmit={submit((x) =>
-            save({ type: "account", code: x.code, name: x.name }),
-          )}
-        >
-          {field("code", "Numéro SYSCOHADA")}
-          {field("name", "Intitulé")}
-          <button>Ajouter un compte</button>
-        </form>
-        <Table
-          headers={["Compte", "Libellé"]}
-          rows={Object.entries(names).sort()}
-        />
-      </details>
+
       <section>
         <div className="bar">
           <h2>
@@ -522,13 +509,54 @@ export function Workspace({
               download({ year, n, p, info }, "exercice-" + year + ".json")
             }
           >
-            Exporter
+            Exporter en JSON
+          </button>
+          <button
+            className="hide"
+            onClick={async () => {
+              try {
+                await (await import("./excel")).exportBooks(c, year);
+              } catch {
+                alert("Export Excel impossible.");
+              }
+            }}
+          >
+            Classeur Excel {year}
           </button>
         </div>
         <p>
           États de travail, soldes débiteurs positifs. Vérifiez les
           reclassements et les rubriques avant le dépôt.
         </p>
+        <p>
+          Préparation du système normal · Les rubriques calculées sont à
+          contrôler, notamment les flux indirects et les comptes personnalisés.
+          Reportez les montants vérifiés dans le modèle en vigueur sur{" "}
+          <a
+            href="https://sen-etafi.dgid.sn/etafiV3"
+            target="_blank"
+            rel="noreferrer"
+          >
+            SEN-ETAFI
+          </a>
+          .
+        </p>
+        {fiscalForms.checks.map(([k, v]) => (
+          <p key={k} role={v ? "alert" : undefined}>
+            {k} · {money(v)}
+          </p>
+        ))}
+        {fiscalForms.sheets.map((s) => (
+          <details key={s.name} className="sheet">
+            <summary>{s.name} · N et N−1</summary>
+            <Table
+              headers={s.headers}
+              rows={s.rows.map((row) =>
+                row.map((x) => (typeof x === "number" ? money(x) : x)),
+              )}
+            />
+          </details>
+        ))}
         <h3>
           Bilan · Actif {money(n.assets)} · Passif avec résultat{" "}
           {money(n.liabilities)}
@@ -587,6 +615,12 @@ export function Workspace({
             {info.inventory}
             <h4>Notes</h4>
             {info.notes}
+            {Object.entries(info.details ?? {}).map(([k, v]) => (
+              <div key={k}>
+                <strong>{k}</strong>
+                <p>{v}</p>
+              </div>
+            ))}
           </div>
         )}
         {!locked && (
@@ -596,7 +630,14 @@ export function Workspace({
             onSubmit={submit((x) =>
               save({
                 type: "inventory",
-                info: { year, inventory: x.inventory, notes: x.notes },
+                info: {
+                  year,
+                  inventory: x.inventory,
+                  notes: x.notes,
+                  details: Object.fromEntries(
+                    annexes.map((k) => [k, x[k]]).filter(([, v]) => v?.trim()),
+                  ),
+                },
               }),
             )}
           >
@@ -612,6 +653,19 @@ export function Workspace({
               Méthodes, engagements et faits significatifs
               <textarea name="notes" required defaultValue={info?.notes} />
             </label>
+            <details>
+              <summary>Préparer les notes par rubrique</summary>
+              <p>
+                Documentez les postes applicables et justifiez ceux qui sont
+                sans objet. Joignez les tableaux détaillés dans Archives.
+              </p>
+              {annexes.map((k) => (
+                <label key={k}>
+                  {k}
+                  <textarea name={k} defaultValue={info?.details?.[k]} />
+                </label>
+              ))}
+            </details>
             <button>Enregistrer pour {year}</button>
           </form>
         )}

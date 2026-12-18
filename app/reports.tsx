@@ -370,10 +370,20 @@ export function Assets({ c, save }: { c: Company; save: Save }) {
     </>
   );
 }
-export function Reports({ c, save }: { c: Company; save: Save }) {
+export function Reports({
+  c,
+  save,
+  page = 2,
+}: {
+  page?: number;
+  c: Company;
+  save: Save;
+}) {
   const [from, start] = useState(""),
     [to, end] = useState(""),
-    [code, select] = useState("");
+    [code, select] = useState(
+      page === 19 ? (balance(journal(c))[0]?.code ?? "") : "",
+    );
   const all = journal(c),
     rows = all.filter(
       (r) => (!from || r.date >= from) && (!to || r.date <= to),
@@ -470,7 +480,7 @@ export function Reports({ c, save }: { c: Company; save: Save }) {
             <label>
               Compte au débit
               <datalist id="plan">
-                {Object.entries({ ...plan, ...c.accounts }).map(
+                {Object.entries({ ...plan, ...c.accounts }).filter(([code]) => /^[1-8]\d{1,9}$/.test(code)).map(
                   ([code, label]) => (
                     <option key={code} value={code}>
                       {label}
@@ -551,87 +561,95 @@ export function Reports({ c, save }: { c: Company; save: Save }) {
           />
         </label>
       </div>
-      <section>
-        <h2>Balance générale</h2>
-        <p>
-          {from ? "Du " + fr(from) : "Depuis la première écriture"} ·{" "}
-          {to ? "Au " + fr(to) : "Toutes dates"} · FCFA
-        </p>
-        {from && to && from > to && (
-          <p role="alert">Corrigez les dates de la période.</p>
-        )}
-        <Table
-          headers={[
-            "Compte",
-            "Ouverture D",
-            "Ouverture C",
-            "Mouvements D",
-            "Mouvements C",
-            "Clôture D",
-            "Clôture C",
-          ]}
-          rows={general.map((x) => [
-            x.code,
-            money(Math.max(0, x.initial)),
-            money(Math.max(0, -x.initial)),
-            money(x.debit),
-            money(x.credit),
-            money(Math.max(0, x.closing)),
-            money(Math.max(0, -x.closing)),
-          ])}
-        />
-        <h3>
-          Débits {money(sum(b.map((x) => x.debit)))} · Crédits{" "}
-          {money(sum(b.map((x) => x.credit)))}
-        </h3>
-        <p>
-          Mouvements comptables indicatifs, hors calcul de déclaration. TVA
-          facturée {money(-net("443"))} · TVA enregistrée en 445{" "}
-          {money(net("445"))} · Produits moins charges (classes 7 et 6){" "}
-          {money(
-            -sum(
-              balance(rows.filter((r) => !r.closing))
-                .filter((x) => /^[67]/.test(x.code))
-                .map((x) => x.net),
-            ),
-          )}
-        </p>
-      </section>
-      <section>
-        <div className="bar">
-          <h2>{code ? "Grand livre · " + code : "Journal général"}</h2>
-          <select value={code} onChange={(e) => select(e.target.value)}>
-            <option value="">Tous les comptes</option>
-            {balance(all).map((x) => (
-              <option key={x.code}>{x.code}</option>
-            ))}
-          </select>
-        </div>
-        {code && (
+      {page === 20 && (
+        <section>
+          <h2>Balance générale</h2>
           <p>
-            Ouverture {money(opening)} · Clôture {money(opening + netExact())}{" "}
-            (débit positif)
+            {from ? "Du " + fr(from) : "Depuis la première écriture"} ·{" "}
+            {to ? "Au " + fr(to) : "Toutes dates"} · FCFA
           </p>
-        )}
-        <Table
-          headers={[
-            "Date comptable",
-            "Date d’origine",
-            "Pièce",
-            "Débit",
-            "Crédit",
-            "Montant",
-          ]}
-          rows={(code ? ledger : rows).map((r) => [
-            fr(r.date),
-            r.originalDate ? fr(r.originalDate) : "—",
-            r.label,
-            r.debit,
-            r.credit,
-            money(r.value),
-          ])}
-        />
-      </section>
+          {from && to && from > to && (
+            <p role="alert">Corrigez les dates de la période.</p>
+          )}
+          <Table
+            headers={[
+              "Compte",
+              "Ouverture D",
+              "Ouverture C",
+              "Mouvements D",
+              "Mouvements C",
+              "Clôture D",
+              "Clôture C",
+            ]}
+            rows={general.map((x) => [
+              x.code,
+              money(Math.max(0, x.initial)),
+              money(Math.max(0, -x.initial)),
+              money(x.debit),
+              money(x.credit),
+              money(Math.max(0, x.closing)),
+              money(Math.max(0, -x.closing)),
+            ])}
+          />
+          <h3>
+            Débits {money(sum(b.map((x) => x.debit)))} · Crédits{" "}
+            {money(sum(b.map((x) => x.credit)))}
+          </h3>
+          <p>
+            Mouvements comptables indicatifs, hors calcul de déclaration. TVA
+            facturée {money(-net("443"))} · TVA enregistrée en 445{" "}
+            {money(net("445"))} · Produits moins charges (classes 7 et 6){" "}
+            {money(
+              -sum(
+                balance(rows.filter((r) => !r.closing))
+                  .filter((x) => /^[67]/.test(x.code))
+                  .map((x) => x.net),
+              ),
+            )}
+          </p>
+        </section>
+      )}
+      {page !== 20 && (
+        <section>
+          <div className="bar">
+            <h2>{code ? "Grand livre · " + code : "Journal général"}</h2>
+            <select
+              aria-label="Compte du grand livre"
+              value={code}
+              onChange={(e) => select(e.target.value)}
+            >
+              {page !== 19 && <option value="">Tous les comptes</option>}
+              {balance(all).map((x) => (
+                <option key={x.code}>{x.code}</option>
+              ))}
+            </select>
+          </div>
+          {code && (
+            <p>
+              Ouverture {money(opening)} · Clôture {money(opening + netExact())}{" "}
+              (débit positif)
+            </p>
+          )}
+          <Table
+            headers={[
+              "Date comptable",
+              "Date d’origine",
+              "Pièce",
+              "Débit",
+              "Crédit",
+              "Montant",
+            ]}
+            rows={(code ? ledger : rows).map((r) => [
+              fr(r.date),
+              r.originalDate ? fr(r.originalDate) : "—",
+              r.label,
+              r.debit,
+              r.credit,
+              money(r.value),
+            ])}
+          />
+        </section>
+      )}
     </>
   );
   function netExact() {

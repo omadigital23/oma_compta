@@ -762,3 +762,130 @@ test("Ventes en attente de vérification, brouillons conservés et identité exa
     assert.equal(run(s, { ...issue, issue: false })[0].docs[0].number, "");
   }
 });
+
+import { statements, cashRows, plan } from "../lib/books.ts";
+test("Répertoires indépendants, modification et suppression sans changer la facture", () => {
+  const item = {
+    id: "a",
+    name: "Test",
+    address: "rue",
+    purchase: false,
+    email: "client@example.invalid",
+    phone: "",
+    ninea: "X",
+  };
+  let s = run(sale, { type: "contact", item });
+  assert.throws(() => run(s, { type: "contact", item: { ...item, id: "b" } }));
+  s = run(s, { type: "contact", item: { ...item, id: "b", purchase: true } });
+  s = run(s, { type: "contact", item: { ...item, name: "Client suivant" } });
+  assert.equal(s[0].contacts.length, 2);
+  s = run(s, { type: "deleteContact", id: "a" });
+  assert.equal(s[0].contacts.length, 1);
+  assert.deepEqual(s[0].docs, sale[0].docs);
+});
+test("Pro forma et devis sans comptabilisation, conversion unique puis validation", () => {
+  for (const kind of ["Devis", "Pro forma"]) {
+    let s = run(start, { type: "offer", kind, doc });
+    assert.equal(
+      s[0].offers[0].doc.number,
+      kind === "Devis" ? "DV-000001" : "PF-000001",
+    );
+    assert.equal(journal(s[0]).length, 0);
+    assert.throws(() => run(s, { type: "removeEmpty" }));
+    const convert = { type: "convert", id: doc.id, newId: "invoice" };
+    assert.throws(() =>
+      run(run(s, { type: "cancelOffer", id: doc.id }), convert),
+    );
+    s = run(s, convert);
+    assert.throws(() => run(s, convert));
+    assert.equal(journal(s[0]).length, 0);
+    s = run(run(s, { type: "discard", id: "invoice" }), convert);
+    s = run(s, { ...issue, doc: s[0].docs[0] });
+    assert.equal(s[0].docs[0].number, "FA-000001");
+    assert.deepEqual(balance(journal(s[0])), balance(journal(sale[0])));
+  }
+});
+test("Relance seulement à échéance dépassée et solde positif", () => {
+  const a = {
+    type: "reminder",
+    item: { id: "1", date: "2025-01-02", note: "Appel" },
+  };
+  assert.throws(() => run(sale, a));
+  const s = apply(sale, 0, a, "2025-01-02");
+  assert.equal(s[0].reminders.length, 1);
+  assert.deepEqual(journal(s[0]), journal(sale[0]));
+  const paid = run(s, {
+    type: "pay",
+    id: "1",
+    date,
+    account: "521",
+    value: 1593,
+  });
+  assert.throws(() => apply(paid, 0, a, "2025-01-02"));
+});
+test("Banque, caisse, rapprochement partiel, doublons et dépointage", () => {
+  let s = run(sale, {
+    type: "pay",
+    id: "1",
+    date,
+    account: "521",
+    value: 1593,
+  });
+  s = run(s, {
+    type: "entry",
+    entry: { date, label: "Retrait", debit: "5711", credit: "521", value: 500 },
+  });
+  const initial = cashRows(s[0], "521");
+  const line = {
+    date,
+    value: 1593,
+    label: "Versement",
+    match: initial.find((x) => x.value === 1593).id,
+  };
+  const item = {
+    id: "A",
+    account: "521",
+    from: date,
+    to: date,
+    opening: 0,
+    closing: 1593,
+    lines: [line],
+  };
+  const match = (item) => ({ type: "statement", item });
+  assert.throws(() => run(s, match({ ...item, closing: 0 })));
+  assert.throws(() =>
+    run(s, match({ ...item, closing: 3186, lines: [line, line] })),
+  );
+  s = run(s, match(item));
+  assert.equal(cashRows(s[0], "521").filter((x) => x.matched).length, 1);
+  assert.throws(() => run(s, match(item)));
+  assert.equal(cashRows(s[0], "5711")[0].value, 500);
+  assert.equal(annual(s[0], 2025).cash, 1593);
+  assert.equal(
+    cashRows(run(s, { type: "undoStatement", id: "A" })[0], "521").some(
+      (x) => x.matched,
+    ),
+    false,
+  );
+});
+test("Référentiel, bilan, résultat et flux du système normal", () => {
+  assert.ok(Object.keys(plan).length > 1300);
+  assert.ok(plan["1011"] && plan["5711"]);
+  const s = run(sale, {
+    type: "pay",
+    id: "1",
+    date,
+    account: "521",
+    value: 1000,
+  });
+  const f = statements(s[0], 2025);
+  assert.equal(f.delta, 0);
+  assert.equal(f.flowGap, 0);
+  assert.equal(f.cashGap, 0);
+  assert.equal(f.values.BI, 593);
+  assert.equal(f.values.BZ, 1593);
+  assert.equal(f.values.DK, 243);
+  assert.equal(f.values.XB, 1350);
+  assert.equal(f.values.XI, 1350);
+  assert.equal(f.values.ZH, 1000);
+});
