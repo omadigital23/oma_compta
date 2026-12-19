@@ -1,6 +1,14 @@
 import { useState } from "react";
 import { annual, totals, sum, plan, type Doc, type Company } from "@/lib/books";
-import { Editor, fresh, money, today, fr, type Save } from "./documents";
+import {
+  Editor,
+  fresh,
+  money,
+  today,
+  fr,
+  RelatedPdf,
+  type Save,
+} from "./documents";
 import { Table } from "./reports";
 type Props = {
   c: Company;
@@ -394,7 +402,15 @@ export function Business({ c, page, save, visit }: Props) {
       <section>
         {find}
         <Table
-          headers={["Avoir", "Facture", "Date", "Tiers", "Montant", "Motif"]}
+          headers={[
+            "Avoir",
+            "Facture",
+            "Date",
+            "Tiers",
+            "Montant",
+            "Motif",
+            "Document",
+          ]}
           rows={docs.flatMap((d) =>
             (d.credits ?? [])
               .filter((x) => matches(d.party.name, x.number, d.number))
@@ -407,6 +423,15 @@ export function Business({ c, page, save, visit }: Props) {
                 d.party.name,
                 money(x.ht + x.tax),
                 x.reason,
+                d.purchase ? (
+                  "Fournisseur"
+                ) : (
+                  <RelatedPdf
+                    key={x.number}
+                    doc={d}
+                    item={{ credit: x.number }}
+                  />
+                ),
               ]),
           )}
         />

@@ -1,4 +1,5 @@
 import Image from "next/image";
+import type { Related } from "./invoice-pdf";
 import { useState } from "react";
 import {
   adjustments,
@@ -10,6 +11,32 @@ import {
 } from "@/lib/books";
 import { money } from "@/lib/money";
 export { money };
+export function RelatedPdf({ doc, item }: { doc: Doc; item: Related }) {
+  const [busy, setBusy] = useState(false);
+  return (
+    <button
+      type="button"
+      className="soft hide"
+      disabled={busy}
+      onClick={async () => {
+        setBusy(true);
+        try {
+          await (await import("./invoice-pdf")).downloadInvoice(doc, item);
+        } catch {
+          alert("Téléchargement impossible. Veuillez réessayer.");
+        } finally {
+          setBusy(false);
+        }
+      }}
+    >
+      {busy
+        ? "Création du PDF…"
+        : "payment" in item
+          ? "Reçu de paiement PDF"
+          : "Avoir PDF"}
+    </button>
+  );
+}
 export const today = () => new Date().toISOString().slice(0, 10);
 export const fr = (d: string) => d.split("-").reverse().join("/");
 export type Save = (action: Action) => Promise<boolean>;
@@ -405,6 +432,9 @@ export function Detail({
       <>
         <div className="bar hide">
           <button onClick={() => choose("")}>Retour</button>
+          {!d.purchase && !d.voidDate && (
+            <RelatedPdf doc={d} item={{ credit: cr.number }} />
+          )}
           <button onClick={() => window.print()}>Imprimer / PDF</button>
         </div>
         <section>
@@ -716,6 +746,9 @@ export function Detail({
         )}
         {d.payments.map((p, i) => (
           <p key={i}>
+            {!d.purchase && !d.voidDate && !p.reversal && (
+              <RelatedPdf doc={d} item={{ payment: i }} />
+            )}
             {fr(p.date)} · Compte {p.account} · {money(p.value)}{" "}
             {p.retained
               ? " · Retenue " + money(p.retained) + " · " + p.certificate

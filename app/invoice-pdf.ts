@@ -5,7 +5,7 @@ import type {
   TableCell,
   TDocumentDefinitions,
 } from "pdfmake/interfaces";
-import { adjustments, net, totals, type Doc } from "@/lib/books";
+import { adjustments, net, totals, plan, type Doc } from "@/lib/books";
 pdf.addVirtualFileSystem(fonts);
 const ink = "#10233F",
   blue = "#1D4ED8",
@@ -22,20 +22,48 @@ const tag = (text: string): Content => ({
   color: blue,
   marginBottom: 6,
 });
-export function invoicePdf(d: Doc, logo: string) {
+export type Related = { credit: string } | { payment: number };
+function documentNumber(d: Doc, item?: Related) {
+  if (!item) return d.number;
+  return "credit" in item
+    ? item.credit
+    : "RE-" + d.number + "-" + String(item.payment + 1).padStart(2, "0");
+}
+export function invoicePdf(d: Doc, logo: string, related?: Related) {
+  const cr =
+    related && "credit" in related
+      ? d.credits?.find((c) => c.number === related.credit)
+      : undefined;
+  const pay =
+    related && "payment" in related ? d.payments[related.payment] : undefined;
+  if (
+    related &&
+    (!d.number ||
+      d.purchase ||
+      d.voidDate ||
+      (!cr && !pay) ||
+      pay?.reversal ||
+      /^(DV|PF)-/.test(d.number))
+  )
+    throw Error("Document indisponible");
+  const number = documentNumber(d, related);
   const i = d.issuer,
     p = d.party,
     t = totals(d),
     a = adjustments(d),
     vat = i.regime === "TVA",
     offer = d.number.startsWith("DV-") || d.number.startsWith("PF-"),
-    title = offer
-      ? d.number.startsWith("DV-")
-        ? "DEVIS"
-        : "PRO FORMA"
-      : d.purchase
-        ? "ACHAT"
-        : "FACTURE";
+    title = cr
+      ? "AVOIR"
+      : pay
+        ? "REÇU DE PAIEMENT"
+        : offer
+          ? d.number.startsWith("DV-")
+            ? "DEVIS"
+            : "PRO FORMA"
+          : d.purchase
+            ? "ACHAT"
+            : "FACTURE";
   const rule: Content = {
     canvas: [
       {
@@ -67,50 +95,108 @@ export function invoicePdf(d: Doc, logo: string) {
       ),
     );
   }
-  if (vat) {
-    pair("Total HT", t.ht);
-    pair("TVA " + d.rate + " %", t.tax);
+  if (pay) {
+    pair("Montant reçu", pay.value, true);
+  } else if (cr) {
+    if (vat) {
+      pair("Montant HT", cr.ht);
+      pair("TVA " + d.rate + " %", cr.tax);
+    }
+    pair("Total à déduire", cr.ht + cr.tax, true);
+  } else {
+    if (vat) {
+      pair("Total HT", t.ht);
+      pair("TVA " + d.rate + " %", t.tax);
+    }
+    pair(vat || i.regime === "CGU" ? "Total TTC" : "Total", t.gross, true);
+    if (!offer && !d.voidDate) {
+      if (a.credited) pair("Avoirs", a.credited);
+      if (d.prepaid) pair("Avance", d.prepaid);
+      if (a.retained) pair("Retenue", a.retained);
+      if (a.cash || a.refunded)
+        pair(d.purchase ? "Décaissé net" : "Encaissé net", a.cash);
+      pair(t.left < 0 ? "À rembourser" : "Reste dû", Math.abs(t.left));
+    }
   }
-  pair(vat || i.regime === "CGU" ? "Total TTC" : "Total", t.gross, true);
-  if (!offer && !d.voidDate) {
-    if (a.credited) pair("Avoirs", a.credited);
-    if (d.prepaid) pair("Avance", d.prepaid);
-    if (a.retained) pair("Retenue", a.retained);
-    if (a.cash || a.refunded)
-      pair(d.purchase ? "Décaissé net" : "Encaissé net", a.cash);
-    pair(t.left < 0 ? "À rembourser" : "Reste dû", Math.abs(t.left));
-  }
-  const notes = [
-    offer && "Document commercial provisoire · Ne vaut pas facture.",
-    !d.purchase &&
-      i.invoicing === "external" &&
-      "Document de gestion · Facturation électronique à traiter sur le dispositif externe.",
-    d.exemption && "TVA · " + d.exemption,
-    i.regime === "CGU" && "Contribution globale unique",
-    d.advance && "Avance · " + d.advance,
-    d.note,
-  ]
-    .filter(Boolean)
-    .join("\n");
+  const notes = related
+    ? [
+        cr &&
+          "Cet avoir rectifie la facture " +
+            d.number +
+            " du " +
+            date(d.date) +
+            ".",
+        cr?.source,
+        cr && d.exemption && "TVA · " + d.exemption,
+        cr && i.regime === "CGU" && "Contribution globale unique",
+        pay &&
+          "Ce reçu atteste uniquement du versement indiqué pour la facture " +
+            d.number +
+            ".",
+        pay?.retained &&
+          "Retenue hors montant reçu : " +
+            amount(pay.retained) +
+            " F CFA · " +
+            (pay.certificate ?? ""),
+      ]
+        .filter(Boolean)
+        .join("\n")
+    : [
+        offer && "Document commercial provisoire · Ne vaut pas facture.",
+        !d.purchase &&
+          i.invoicing === "external" &&
+          "Document de gestion · Facturation électronique à traiter sur le dispositif externe.",
+        d.exemption && "TVA · " + d.exemption,
+        i.regime === "CGU" && "Contribution globale unique",
+        d.advance && "Avance · " + d.advance,
+        d.note,
+      ]
+        .filter(Boolean)
+        .join("\n");
   const sign = !d.purchase && !d.voidDate;
   const def: TDocumentDefinitions = {
     pageSize: "A4",
     pageMargins: [42, 40, 42, sign ? 184 : 66],
-    info: { title: title + " " + d.number, author: i.name },
+    info: { title: title + " " + number, author: i.name },
     defaultStyle: { fontSize: 10, color: ink, lineHeight: 1.22 },
     footer: (page, count) => ({
       margin: [42, sign && page !== count ? 118 : 0, 42, 0],
       stack: [
-        ...(sign && page === count ? [{
-          columns: ["Signature autorisée", "Cachet de la société"].map(text => ({
-            stack: [
-              { text, bold: true, fontSize: 10, color: ink, marginBottom: 9 },
-              { canvas: [{ type: "rect" as const, x: 0, y: 0, w: 244, h: 80, r: 5, lineWidth: 0.8, lineColor: "#BBCBE0" }] },
-            ],
-          })),
-          columnGap: 22,
-          marginBottom: 15,
-        }] : []),
+        ...(sign && page === count
+          ? [
+              {
+                columns: ["Signature autorisée", "Cachet de la société"].map(
+                  (text) => ({
+                    stack: [
+                      {
+                        text,
+                        bold: true,
+                        fontSize: 10,
+                        color: ink,
+                        marginBottom: 9,
+                      },
+                      {
+                        canvas: [
+                          {
+                            type: "rect" as const,
+                            x: 0,
+                            y: 0,
+                            w: 244,
+                            h: 80,
+                            r: 5,
+                            lineWidth: 0.8,
+                            lineColor: "#BBCBE0",
+                          },
+                        ],
+                      },
+                    ],
+                  }),
+                ),
+                columnGap: 22,
+                marginBottom: 15,
+              },
+            ]
+          : []),
         {
           canvas: [
             {
@@ -126,7 +212,7 @@ export function invoicePdf(d: Doc, logo: string) {
         },
         {
           columns: [
-            { text: d.number + "   /   F CFA", bold: true, color: blue },
+            { text: number + "   /   F CFA", bold: true, color: blue },
             { text: "Page " + page + " sur " + count, alignment: "right" },
           ],
           marginTop: 10,
@@ -147,11 +233,17 @@ export function invoicePdf(d: Doc, logo: string) {
             ],
           },
           {
-            width: 170,
+            width: pay ? 208 : 170,
             alignment: "right",
             stack: [
-              { text: title, bold: true, fontSize: 23, characterSpacing: 1, marginTop: 4 },
-              { text: d.number, bold: true, color: blue, fontSize: 12 },
+              {
+                text: title,
+                bold: true,
+                fontSize: pay ? 18 : 23,
+                characterSpacing: 1,
+                marginTop: 4,
+              },
+              { text: number, bold: true, color: blue, fontSize: 12 },
             ],
           },
         ],
@@ -176,7 +268,17 @@ export function invoicePdf(d: Doc, logo: string) {
         columns: [
           {
             stack: [
-              tag(d.purchase ? "FOURNISSEUR" : offer ? "DESTINATAIRE" : "FACTURÉ À"),
+              tag(
+                pay
+                  ? "REÇU DE"
+                  : cr
+                    ? "CLIENT"
+                    : d.purchase
+                      ? "FOURNISSEUR"
+                      : offer
+                        ? "DESTINATAIRE"
+                        : "FACTURÉ À",
+              ),
               { text: p.name, fontSize: 13, bold: true },
               p.address,
               p.ninea ? "NINEA " + p.ninea : "",
@@ -186,25 +288,37 @@ export function invoicePdf(d: Doc, logo: string) {
             width: 208,
             stack: [
               tag("DATES ET RÉFÉRENCES"),
-              "Émission   " + date(d.date),
-              (offer ? "Validité   " : "Échéance   ") + date(d.due),
-              d.serviceDate
-                ? "Prestation / livraison   " + date(d.serviceDate)
-                : "",
-              d.supplierRef,
+              ...(related
+                ? [
+                    pay
+                      ? "Paiement   " + date(pay.date)
+                      : "Émission   " + date(cr!.date),
+                    "Facture   " + d.number,
+                    "Date de facture   " + date(d.date),
+                  ]
+                : [
+                    "Émission   " + date(d.date),
+                    (offer ? "Validité   " : "Échéance   ") + date(d.due),
+                    d.serviceDate
+                      ? "Prestation / livraison   " + date(d.serviceDate)
+                      : "",
+                    d.supplierRef,
+                  ]),
             ],
           },
         ],
         columnGap: 20,
       },
       {
-        text: d.voidDate
-          ? "ANNULÉE LE " + date(d.voidDate) + " · " + d.voidReason
-          : !t.left
-            ? a.credited === t.gross
-              ? "AVOIR TOTAL"
-              : "PAYÉE"
-            : "",
+        text: related
+          ? ""
+          : d.voidDate
+            ? "ANNULÉE LE " + date(d.voidDate) + " · " + d.voidReason
+            : !t.left
+              ? a.credited === t.gross
+                ? "AVOIR TOTAL"
+                : "PAYÉE"
+              : "",
         bold: true,
         color: d.voidDate ? "#BB2834" : blue,
         marginTop: 8,
@@ -212,39 +326,74 @@ export function invoicePdf(d: Doc, logo: string) {
       {
         margin: [0, 14, 0, 16],
         table: {
-          widths: ["*", 46, 80, 46, 85],
+          widths: related ? ["*", 140] : ["*", 46, 80, 46, 85],
           headerRows: 1,
-          body: [
-            ["Désignation", "Qté", "Prix unitaire", "Remise", "Montant"].map(
-              (text, j) =>
-                ({
+          body: related
+            ? [
+                [
+                  pay ? "Compte d’encaissement" : "Motif de l’avoir",
+                  pay ? "Versement" : vat ? "Montant HT" : "Montant",
+                ].map((text, j): TableCell => ({
                   text,
                   alignment: j ? "right" : "left",
                   fillColor: ink,
                   color: "white",
                   bold: true,
                   fontSize: 9,
-                }) as TableCell,
-            ),
-            ...d.lines.map((l, index) =>
-              [
-                l.label,
-                l.qty.toLocaleString("fr-FR"),
-                amount(l.price),
-                l.discount + " %",
-                amount(net(l)),
-              ].map(
-                (text, j) =>
-                  ({
-                    text,
-                    alignment: j ? "right" : "left",
-                    fontSize: 9,
-                    bold: j === 4,
-                    fillColor: index % 2 ? "#F2F6FC" : "#FFFFFF",
-                  }) as TableCell,
-              ),
-            ),
-          ],
+                })),
+                [
+                  {
+                    text: pay
+                      ? [pay.account, plan[pay.account]]
+                          .filter(Boolean)
+                          .join(" · ")
+                      : cr!.reason,
+                    fontSize: 10,
+                  },
+                  {
+                    text: amount(pay?.value ?? cr!.ht),
+                    bold: true,
+                    alignment: "right",
+                  },
+                ],
+              ]
+            : [
+                [
+                  "Désignation",
+                  "Qté",
+                  "Prix unitaire",
+                  "Remise",
+                  "Montant",
+                ].map(
+                  (text, j) =>
+                    ({
+                      text,
+                      alignment: j ? "right" : "left",
+                      fillColor: ink,
+                      color: "white",
+                      bold: true,
+                      fontSize: 9,
+                    }) as TableCell,
+                ),
+                ...d.lines.map((l, index) =>
+                  [
+                    l.label,
+                    l.qty.toLocaleString("fr-FR"),
+                    amount(l.price),
+                    l.discount + " %",
+                    amount(net(l)),
+                  ].map(
+                    (text, j) =>
+                      ({
+                        text,
+                        alignment: j ? "right" : "left",
+                        fontSize: 9,
+                        bold: j === 4,
+                        fillColor: index % 2 ? "#F2F6FC" : "#FFFFFF",
+                      }) as TableCell,
+                  ),
+                ),
+              ],
         },
         layout: {
           hLineWidth: () => 0.6,
@@ -274,12 +423,13 @@ export function invoicePdf(d: Doc, logo: string) {
   };
   return pdf.createPdf(def);
 }
-export async function downloadInvoice(d: Doc) {
+export async function downloadInvoice(d: Doc, related?: Related) {
   let logo = "";
   if (d.issuer.sojif) {
     const response = await fetch("/sojif-mark.svg");
     if (!response.ok) throw Error();
     logo = await response.text();
   }
-  await invoicePdf(d, logo).download(d.number + ".pdf");
+  const name = documentNumber(d, related);
+  await invoicePdf(d, logo, related).download(name + ".pdf");
 }

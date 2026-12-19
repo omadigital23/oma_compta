@@ -650,6 +650,39 @@ test("Export PDF A4 court et multipage sans fenêtre d’impression", async () =
     }).outputText,
   )(pdfExports, (k) => (k === "@/lib/books" ? books : local(k)));
   const logo = readFileSync("public/sojif-mark.svg", "utf8");
+  const linked = {
+    ...sale[0].docs[0],
+    payments: [{ date, account: "521", value: 300 }],
+    credits: [
+      {
+        date,
+        number: "AV-001",
+        ht: 100,
+        tax: 18,
+        reason: "Remise",
+        source: "",
+      },
+    ],
+  };
+  for (const item of [{ credit: "AV-001" }, { payment: 0 }]) {
+    const data = await pdfExports.invoicePdf(linked, logo, item).getBuffer();
+    assert.ok(Buffer.from(data).toString("latin1").startsWith("%PDF-"));
+  }
+  assert.throws(() =>
+    pdfExports.invoicePdf(linked, logo, { credit: "absent" }),
+  );
+  assert.throws(() =>
+    pdfExports.invoicePdf(
+      {
+        ...linked,
+        payments: [
+          { ...linked.payments[0], reversal: { date, reason: "Erreur" } },
+        ],
+      },
+      logo,
+      { payment: 0 },
+    ),
+  );
   for (const n of [2, 70]) {
     const d = {
       ...sale[0].docs[0],
