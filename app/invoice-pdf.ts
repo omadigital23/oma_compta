@@ -92,14 +92,25 @@ export function invoicePdf(d: Doc, logo: string) {
   ]
     .filter(Boolean)
     .join("\n");
+  const sign = !d.purchase && !offer && !d.voidDate;
   const def: TDocumentDefinitions = {
     pageSize: "A4",
-    pageMargins: [42, 46, 42, 66],
+    pageMargins: [42, 40, 42, sign ? 184 : 66],
     info: { title: title + " " + d.number, author: i.name },
     defaultStyle: { fontSize: 10, color: ink, lineHeight: 1.22 },
     footer: (page, count) => ({
-      margin: [42, 0],
+      margin: [42, sign && page !== count ? 118 : 0, 42, 0],
       stack: [
+        ...(sign && page === count ? [{
+          columns: ["Signature autorisée", "Cachet de la société"].map(text => ({
+            stack: [
+              { text, bold: true, fontSize: 10, color: ink, marginBottom: 9 },
+              { canvas: [{ type: "rect" as const, x: 0, y: 0, w: 244, h: 80, r: 5, lineWidth: 0.8, lineColor: "#BBCBE0" }] },
+            ],
+          })),
+          columnGap: 22,
+          marginBottom: 15,
+        }] : []),
         {
           canvas: [
             {
@@ -127,11 +138,11 @@ export function invoicePdf(d: Doc, logo: string) {
     content: [
       {
         columns: [
-          ...(i.sojif ? [{ svg: logo, width: 44, height: 44 }] : []),
+          ...(i.sojif ? [{ svg: logo, width: 60, height: 60 }] : []),
           {
             width: "*",
             stack: [
-              { text: i.name, bold: true, fontSize: 17 },
+              { text: i.name, bold: true, fontSize: 18, marginTop: 6 },
               { text: i.address, color: muted },
             ],
           },
@@ -139,7 +150,7 @@ export function invoicePdf(d: Doc, logo: string) {
             width: 170,
             alignment: "right",
             stack: [
-              { text: title, bold: true, fontSize: 23, characterSpacing: 1 },
+              { text: title, bold: true, fontSize: 23, characterSpacing: 1, marginTop: 4 },
               { text: d.number, bold: true, color: blue, fontSize: 12 },
             ],
           },
@@ -215,7 +226,7 @@ export function invoicePdf(d: Doc, logo: string) {
                   fontSize: 9,
                 }) as TableCell,
             ),
-            ...d.lines.map((l) =>
+            ...d.lines.map((l, index) =>
               [
                 l.label,
                 l.qty.toLocaleString("fr-FR"),
@@ -229,6 +240,7 @@ export function invoicePdf(d: Doc, logo: string) {
                     alignment: j ? "right" : "left",
                     fontSize: 9,
                     bold: j === 4,
+                    fillColor: index % 2 ? "#F2F6FC" : "#FFFFFF",
                   }) as TableCell,
               ),
             ),
