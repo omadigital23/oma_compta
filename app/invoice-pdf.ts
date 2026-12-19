@@ -92,7 +92,7 @@ export function invoicePdf(d: Doc, logo: string) {
   ]
     .filter(Boolean)
     .join("\n");
-  const sign = !d.purchase && !offer && !d.voidDate;
+  const sign = !d.purchase && !d.voidDate;
   const def: TDocumentDefinitions = {
     pageSize: "A4",
     pageMargins: [42, 40, 42, sign ? 184 : 66],
@@ -176,7 +176,7 @@ export function invoicePdf(d: Doc, logo: string) {
         columns: [
           {
             stack: [
-              tag(d.purchase ? "FOURNISSEUR" : "FACTURÉ À"),
+              tag(d.purchase ? "FOURNISSEUR" : offer ? "DESTINATAIRE" : "FACTURÉ À"),
               { text: p.name, fontSize: 13, bold: true },
               p.address,
               p.ninea ? "NINEA " + p.ninea : "",
