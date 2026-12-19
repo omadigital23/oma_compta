@@ -12,7 +12,7 @@ const ink = "#10233F",
   muted = "#485E77",
   line = "#DCE5EF";
 const amount = (n: number) =>
-  n.toLocaleString("fr-FR").replace(/[\u202f\u00a0]/g, " ");
+  (n === 0 ? 0 : n).toLocaleString("fr-FR").replace(/[\u202f\u00a0]/g, " ");
 const date = (s: string) => s.split("-").reverse().join("/");
 const tag = (text: string): Content => ({
   text,

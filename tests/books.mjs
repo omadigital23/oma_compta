@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { money } from "../lib/money.ts";
 import { readFileSync } from "node:fs";
 import { PGlite } from "@electric-sql/pglite";
 import {
@@ -12,6 +13,11 @@ import {
   periodBalance,
 } from "../lib/books.ts";
 const date = "2025-01-01";
+test("Le zéro comptable perd son signe et les soldes négatifs le gardent", () => {
+  assert.equal(money(-0), "0 F CFA");
+  assert.equal(money(0), "0 F CFA");
+  assert.equal(money(-12500), "-12\u202f500 F CFA");
+});
 const issuer = {
   invoicing: "local",
   fiscalBasis: "Justificatif de test",

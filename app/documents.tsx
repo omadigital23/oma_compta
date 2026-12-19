@@ -8,7 +8,8 @@ import {
   type Company,
   type Doc,
 } from "@/lib/books";
-export const money = (v: number) => v.toLocaleString("fr-FR") + " F CFA";
+import { money } from "@/lib/money";
+export { money };
 export const today = () => new Date().toISOString().slice(0, 10);
 export const fr = (d: string) => d.split("-").reverse().join("/");
 export type Save = (action: Action) => Promise<boolean>;

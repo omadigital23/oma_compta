@@ -512,6 +512,18 @@ export default function Page() {
               {c && (
                 <section>
                   <h2>{c.profile.name}</h2>
+                  {c.profile.sojif && (
+                    <div className="issuer">
+                      <Image
+                        src="/sojif-mark.svg"
+                        unoptimized
+                        width={54}
+                        height={54}
+                        alt="Logo SOJIF Consulting"
+                      />
+                      <span>Logo et site SOJIF activés sur les nouvelles factures</span>
+                    </div>
+                  )}
                   <p>
                     {c.profile.address} · NINEA {c.profile.ninea}
                   </p>
@@ -646,7 +658,9 @@ export default function Page() {
                     name="sojif"
                     defaultChecked={profile?.sojif}
                   />
-                  Logo et site SOJIF sur les factures de ce dossier
+                  {editing
+                    ? "Logo et site SOJIF sur les factures de ce dossier"
+                    : "Logo et site SOJIF sur les factures de la nouvelle société"}
                 </label>
                 <div className="grid2">
                   {(
