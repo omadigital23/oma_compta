@@ -1,5 +1,9 @@
 import type { Company, Doc } from "./books";
 
+export function validDiscount(value: number) {
+  return value >= 0 && value <= 100 && Math.round(value * 100) / 100 === value;
+}
+
 export function setupChecks(c: Company) {
   const p = c.profile;
   const mode = p.invoicing === "external" || p.invoicing === "local";
@@ -85,9 +89,7 @@ export function invoiceChecks(c: Company, d: Doc, today: string) {
             Number.isInteger(l.price) &&
             l.price > 0 &&
             l.price <= 1e12 &&
-            Math.round(l.discount * 100) / 100 === l.discount &&
-            l.discount >= 0 &&
-            l.discount <= 100,
+            validDiscount(l.discount),
         ) &&
         d.lines.some(
           (l) =>

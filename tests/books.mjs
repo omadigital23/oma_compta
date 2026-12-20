@@ -1,7 +1,12 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { money } from "../lib/money.ts";
-import { setupChecks, series, invoiceChecks } from "../lib/start.ts";
+import {
+  setupChecks,
+  series,
+  invoiceChecks,
+  validDiscount,
+} from "../lib/start.ts";
 import { readFileSync } from "node:fs";
 import { PGlite } from "@electric-sql/pglite";
 import {
@@ -51,6 +56,25 @@ const run = (state, op) => apply(state, 0, op, date);
 const start = run([], { type: "create", profile: issuer });
 const issue = { type: "save", issue: true, doc };
 const sale = run(start, issue);
+test("Remise sur la deuxième ligne, bornes et précision", () => {
+  for (const discount of [
+    -1, -0.01, 0, 0.01, 2.55, 10.001, 99.99, 100, 100.01, 101,
+  ]) {
+    const ok = [0, 0.01, 2.55, 99.99, 100].includes(discount);
+    const candidate = {
+      ...doc,
+      lines: [...doc.lines, { ...doc.lines[0], discount }],
+    };
+    assert.equal(validDiscount(discount), ok);
+    assert.equal(
+      invoiceChecks(start[0], candidate, date).every((x) => x.done),
+      ok,
+    );
+    const submit = () => run(start, { ...issue, doc: candidate });
+    if (ok) assert.doesNotThrow(submit);
+    else assert.throws(submit);
+  }
+});
 test("Guide par dossier, siège incomplet, mode en attente et série de reprise", () => {
   const c = start[0];
   const partial = {

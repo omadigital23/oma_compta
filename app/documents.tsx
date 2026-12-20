@@ -1,6 +1,6 @@
 import Image from "next/image";
 import { DraftGuide } from "./start";
-import { series, setupChecks } from "@/lib/start";
+import { series, setupChecks, validDiscount } from "@/lib/start";
 import type { Related } from "./invoice-pdf";
 import { useState } from "react";
 import {
@@ -94,7 +94,9 @@ export function Editor({
   const change = (values: Partial<Doc>) => set({ ...d, ...values });
   const [manualDue, setManualDue] = useState(existing || d.purchase);
   const days = (kind ? c.defaults?.validity : c.defaults?.days) ?? 0;
-  const { ht, tax, gross } = totals(d);
+  const preview = d.lines.every((l) => validDiscount(l.discount))
+    ? totals(d)
+    : null;
   const parties = [
     ...new Map(
       [
@@ -108,6 +110,7 @@ export function Editor({
     <form
       onSubmit={async (e) => {
         e.preventDefault();
+        if (!preview) return;
         if (kind) {
           if (await save({ type: "offer", doc: d, kind })) close();
           return;
@@ -119,7 +122,7 @@ export function Editor({
           issue &&
           !confirm(
             "Valider définitivement cette pièce de " +
-              money(gross) +
+              money(preview.gross) +
               " et comptabiliser les écritures ?",
           )
         )
@@ -350,6 +353,7 @@ export function Editor({
               }
               <input
                 required={j !== 3}
+                aria-invalid={j === 3 && !validDiscount(l.discount)}
                 type={j ? "number" : "text"}
                 min={j === 1 ? 0.001 : j === 2 ? 1 : 0}
                 max={j === 3 ? 100 : j === 1 ? 1000000 : 1000000000000}
@@ -371,7 +375,7 @@ export function Editor({
               />
             </label>
           ))}
-          <b>{money(net(l))}</b>
+          <b>{validDiscount(l.discount) ? money(net(l)) : "—"}</b>
           <button
             type="button"
             className="soft"
@@ -467,12 +471,21 @@ export function Editor({
         </label>
       </div>
       <div className="summary">
-        {vat && (
+        {preview ? (
           <>
-            HT {money(ht)} · TVA {money(tax)}
+            {vat && (
+              <>
+                HT {money(preview.ht)} · TVA {money(preview.tax)}
+              </>
+            )}
+            <h2>Total {money(preview.gross)}</h2>
           </>
+        ) : (
+          <p role="alert">
+            Remise invalide. Saisissez un pourcentage entre 0 et 100 avec deux
+            décimales maximum pour afficher le total.
+          </p>
         )}
-        <h2>Total {money(gross)}</h2>
       </div>
       <div className="bar">
         {!kind && existing && (
@@ -489,7 +502,7 @@ export function Editor({
             Supprimer le brouillon
           </button>
         )}
-        <button className="soft">
+        <button className="soft" disabled={!preview}>
           {kind
             ? "Enregistrer · " + kind
             : existing
@@ -504,7 +517,9 @@ export function Editor({
             la fiche dans Paramètres et sociétés.
           </p>
         ) : (
-          <button value="issue">Valider et comptabiliser</button>
+          <button value="issue" disabled={!preview}>
+            Valider et comptabiliser
+          </button>
         )}
       </div>
     </form>
