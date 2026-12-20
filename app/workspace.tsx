@@ -3,6 +3,7 @@ import {
   annual,
   annexes,
   vatMonth,
+  missingReceipts,
   plan,
   company,
   journal,
@@ -264,16 +265,19 @@ export function Workspace({
         </section>
         <section>
           <h2>Préparation mensuelle · {month}</h2>
+          {missingReceipts(c).length > 0 && (
+            <details>
+              <summary>
+                Récépissés manquants toutes périodes (
+                {missingReceipts(c).length})
+              </summary>
+              {missingReceipts(c).join(", ")}. Complétez les références du mois
+              avant de verrouiller le dépôt.
+            </details>
+          )}
           <p>
             Récépissés externes à renseigner sur la période ·{" "}
-            {
-              invoices.filter(
-                (x) =>
-                  x.external &&
-                  x.date.startsWith(month) &&
-                  !c.receipts?.some((r) => r.reference === x.reference),
-              ).length
-            }
+            {missingReceipts(c, month).length}
           </p>
           <input
             className="hide"
@@ -360,7 +364,14 @@ export function Workspace({
           )}
           <p>
             Vérifiez les comptes, les dates d’exigibilité et les droits à
-            déduction. Aucune transmission automatique à la DGID.
+            déduction. Aucune transmission automatique à la DGID.{" "}
+            <a
+              href="https://www.dgid.sn/contact"
+              target="_blank"
+              rel="noreferrer"
+            >
+              Vérifier les modalités auprès de la DGID
+            </a>
           </p>
           <button
             className="hide"

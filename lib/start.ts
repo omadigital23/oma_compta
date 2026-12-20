@@ -80,11 +80,22 @@ export function invoiceChecks(c: Company, d: Doc, today: string) {
           (l) =>
             !!l.label.trim() &&
             l.qty > 0 &&
-            l.price >= 0 &&
+            l.qty <= 1e6 &&
+            Math.round(l.qty * 1000) / 1000 === l.qty &&
+            Number.isInteger(l.price) &&
+            l.price > 0 &&
+            l.price <= 1e12 &&
+            Math.round(l.discount * 100) / 100 === l.discount &&
             l.discount >= 0 &&
             l.discount <= 100,
         ) &&
-        d.lines.some((l) => l.price > 0 && l.discount < 100),
+        d.lines.some(
+          (l) =>
+            Math.round(l.qty * 1000) *
+              l.price *
+              (10000 - Math.round(l.discount * 100)) >=
+            5000000,
+        ),
     },
     ...(needsBasis
       ? [

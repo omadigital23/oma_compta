@@ -2219,6 +2219,20 @@ export function annual(c: Company, year: number) {
     cash: sum(flows.map((x) => x.amount)),
   };
 }
+export function missingReceipts(c: Company, period = "") {
+  const registered = new Set(c.receipts?.map((r) => r.reference));
+  return c.docs
+    .filter(
+      (d) =>
+        d.number &&
+        !d.purchase &&
+        !d.voidDate &&
+        d.issuer.invoicing === "external",
+    )
+    .flatMap((d) => [d, ...(d.credits ?? [])])
+    .filter((x) => x.date.startsWith(period) && !registered.has(x.number))
+    .map((x) => x.number);
+}
 export function vatMonth(c: Company, month: string) {
   const rows = journal(c).filter(
     (r) =>
@@ -2270,7 +2284,10 @@ export function apply(
           a.profile.ninea !== result[index].profile.ninea)
       )
         throw Error("NINEA verrouillé après validation.");
-      result[index].profile = a.profile;
+      result[index].profile =
+        result[index].profile.regime === a.profile.regime
+          ? a.profile
+          : { ...a.profile, invoicing: "pending", fiscalBasis: "" };
     }
     return result;
   }
@@ -2481,6 +2498,10 @@ export function apply(
       throw Error("Période future ou dépôt déjà enregistré.");
     if (x.receipt.trim() && (!closed || closed.slice(0, 7) < x.month))
       throw Error("Clôturez le mois avant de verrouiller le dépôt.");
+    if (x.receipt.trim() && missingReceipts(c, x.month).length)
+      throw Error(
+        "Complétez les récépissés externes du mois avant de verrouiller le dépôt.",
+      );
     x.receipt = x.receipt.trim();
     c.fiscal = [...(c.fiscal ?? []).filter((y) => y.month !== x.month), x];
   }
@@ -2495,7 +2516,8 @@ export function apply(
     c.evidence = [...(c.evidence ?? []), a.item];
   }
   if (a.type === "receipt") {
-    const x = a.stamp;
+    const x = { ...a.stamp, receipt: a.stamp.receipt.trim() };
+    if (!x.receipt) throw Error("Identifiant de récépissé requis.");
     const exists = c.docs.some(
       (d) =>
         d.number &&
@@ -2510,7 +2532,9 @@ export function apply(
       !exists ||
       x.date > today ||
       c.receipts?.some(
-        (y) => y.reference === x.reference || y.receipt === x.receipt,
+        (y) =>
+          y.reference === x.reference ||
+          normalize(y.receipt) === normalize(x.receipt),
       )
     )
       throw Error("Référence inconnue, date invalide ou dépôt en double.");
@@ -2766,6 +2790,8 @@ export function apply(
     d.supplierRef = d.purchase ? d.supplierRef.trim() : "";
     if (d.lines.some((l) => l.price <= 0))
       throw Error("Saisissez un prix positif pour chaque ligne.");
+    if (d.issuer.regime !== c.profile.regime)
+      throw Error("Régime modifié. Rouvrez la pièce et vérifiez la TVA.");
     d.issuer = c.profile;
     d.payments = [];
     delete d.credits;
@@ -2867,6 +2893,8 @@ export function apply(
         d.payments.some((p) => p.reversal && p.reversal.date > a.date))
     )
       throw Error("Opération impossible.");
+    if (a.type === "void" && c.receipts?.some((r) => r.reference === d.number))
+      throw Error("Récépissé enregistré. Utilisez un avoir.");
     if (a.type === "pay") {
       if (
         a.value + (a.retained ?? 0) > totals(d).left ||
@@ -3421,6 +3449,11 @@ export function statements(c: Company, year: number) {
     gross,
     loss,
     delta: values.BZ - values.DZ,
+    resultGap: values.XI - n.result,
+    assetGap: gross.BZ - loss.BZ - values.BZ,
+    cashLedgerGap: values.BT - values.DT - n.cash,
+    openingCash: n.opening,
+    closingCash: n.cash,
     flowGap:
       (values.ZB ?? 0) -
       sum(["FA", "FB", "FC", "FD", "FE"].map((k) => values[k] ?? 0)),

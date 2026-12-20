@@ -5,10 +5,12 @@ export function AutoBackup({
   state,
   fetchFile,
   visible,
+  setup,
 }: {
   state: Omit<Snapshot, "files">;
   fetchFile: (hash: string) => Promise<string>;
   visible: boolean;
+  setup?: () => void;
 }) {
   const [config, configure] = useState<Config>(),
     [message, notify] = useState(""),
@@ -52,6 +54,12 @@ export function AutoBackup({
   }, [state, fetchFile, config, retry]);
   return (
     <div className="hide">
+      {!config && (visible || setup) && state.companies.length > 0 && (
+        <p role="status">
+          Copie automatique locale inactive pour cette session.{" "}
+          {setup && <button onClick={setup}>Configurer les copies</button>}
+        </p>
+      )}
       {config && (
         <p role="status">
           {message}

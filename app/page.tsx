@@ -1,5 +1,6 @@
 "use client";
 import { Business } from "./business";
+import { Audit } from "./audit";
 import { StartGuide } from "./start";
 import { Defaults, History } from "./workflow";
 import { Treasury } from "./treasury";
@@ -547,6 +548,14 @@ export default function Page() {
             />
           )}
           {c && page === 21 && (
+            <Audit
+              key={state.revision}
+              token={async () =>
+                (await auth?.getSession())?.data.session?.access_token
+              }
+            />
+          )}
+          {c && page === 21 && (
             <History
               key={index}
               c={c}
@@ -567,6 +576,7 @@ export default function Page() {
             state={state}
             fetchFile={fetchFile}
             visible={page === 4}
+            setup={page === 8 ? () => go(4) : undefined}
           />
           {page === 4 && (
             <>
@@ -662,6 +672,15 @@ export default function Page() {
                 onSubmit={(e) => {
                   e.preventDefault();
                   const f = new FormData(e.currentTarget);
+                  if (
+                    editing &&
+                    c &&
+                    c.profile.regime !== f.get("regime") &&
+                    !confirm(
+                      "Changer de régime ? Le mode de facturation et sa justification seront à reconfirmer. Revoyez la TVA des brouillons, devis et pro forma. Les pièces validées restent inchangées.",
+                    )
+                  )
+                    return;
                   void request({
                     type: editing ? "edit" : "create",
                     profile: {
@@ -829,9 +848,10 @@ export default function Page() {
                       party: current.party,
                       account: current.account,
                       lines: current.lines,
-                      rate: c.profile.regime === "TVA" ? current.rate : 0,
+                      ...(current.issuer.regime === c.profile.regime
+                        ? { rate: current.rate, exemption: current.exemption }
+                        : {}),
                       note: current.note,
-                      exemption: current.exemption,
                     })
                   }
                   d={current}

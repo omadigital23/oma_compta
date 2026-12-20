@@ -84,10 +84,12 @@ export function Editor({
   save: Save;
   close: () => void;
 }) {
+  const changed = initial.issuer.regime !== c.profile.regime;
   const [d, set] = useState({
     ...initial,
     issuer: c.profile,
-    rate: c.profile.regime === "TVA" ? initial.rate : 0,
+    ...(changed ? { exemption: "" } : {}),
+    rate: c.profile.regime === "TVA" ? (changed ? 18 : initial.rate) : 0,
   });
   const change = (values: Partial<Doc>) => set({ ...d, ...values });
   const [manualDue, setManualDue] = useState(existing || d.purchase);
@@ -125,6 +127,17 @@ export function Editor({
         if (await save({ type: "save", doc: d, issue })) close();
       }}
     >
+      {changed && (
+        <fieldset>
+          <p role="alert">
+            Régime modifié de {initial.issuer.regime} à {c.profile.regime}. Le
+            taux a été réinitialisé. Vérifiez la TVA et le total.
+          </p>
+          <label>
+            <input type="checkbox" required /> J’ai vérifié les montants
+          </label>
+        </fieldset>
+      )}
       <div className="bar">
         <h2>
           {kind ??

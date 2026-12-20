@@ -23,6 +23,15 @@ export function forms(c: Company, year: number) {
   return {
     checks: [
       ["Écart actif / passif", n.delta],
+      ["Résultat net / balance", n.resultGap],
+      ["Actif brut moins corrections / net", n.assetGap],
+      ["Trésorerie du bilan / journal", n.cashLedgerGap],
+      ...(!c.opening?.date.startsWith(String(year))
+        ? [["Report de trésorerie N−1", n.openingCash - p.closingCash]]
+        : []),
+      ["Écart actif / passif N−1", p.delta],
+      ["Résultat net / balance N−1", p.resultGap],
+      ["Écart de trésorerie N−1", p.cashGap],
       ["Écart de flux opérationnels à justifier", n.flowGap],
       ["Écart de trésorerie à rapprocher", n.cashGap],
     ] as [string, number][],

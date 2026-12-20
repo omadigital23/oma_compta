@@ -1,4 +1,5 @@
 import { createClient } from "npm:@supabase/supabase-js@2.120.1";
+import { diff } from "../../../lib/audit.ts";
 import { apply, action } from "../../../lib/books.ts";
 import { z } from "npm:zod@4.6.7";
 const payload = z.object({
@@ -54,6 +55,47 @@ Deno.serve(async (req: Request) => {
   const view = (data: unknown) =>
     Response.json(data, { headers: { "Cache-Control": "private, no-store" } });
   if (body?.read === true) return view(state);
+  if (body?.audit === true) {
+    const query = () =>
+      db
+        .from("oma_books")
+        .select("revision,operation,recorded_at")
+        .eq("owner_id", user.id);
+    const reset = await query()
+      .in("operation", ["testCleanup", "redactEmptyTest"])
+      .order("revision", { ascending: false })
+      .limit(1);
+    if (reset.error) return error("Journal indisponible.", 503);
+    const floor = reset.data[0]?.revision ?? 0;
+    if (body.detail !== undefined) {
+      const rev = body.detail;
+      if (!Number.isSafeInteger(rev) || rev <= floor || rev > state.revision)
+        return error("Révision indisponible.", 404);
+      const history = await db
+        .from("oma_books")
+        .select("revision,companies")
+        .eq("owner_id", user.id)
+        .in("revision", [rev - 1, rev])
+        .order("revision");
+      if (history.error || history.data.length !== (rev === 1 ? 1 : 2))
+        return error("Comparaison indisponible.", 503);
+      return view(
+        diff(
+          rev === 1 ? [] : history.data[0].companies,
+          history.data.at(-1)!.companies,
+        ),
+      );
+    }
+    const before = body.before ?? state.revision + 1;
+    if (!Number.isSafeInteger(before)) return error("Page invalide.", 400);
+    const list = await query()
+      .gt("revision", floor)
+      .lt("revision", before)
+      .order("revision", { ascending: false })
+      .limit(16);
+    if (list.error) return error("Journal indisponible.", 503);
+    return view({ items: list.data.slice(0, 15), more: list.data.length > 15 });
+  }
   const bucket = "oma-evidence";
   const files = db.storage.from(bucket);
   if (typeof body?.download === "string") {

@@ -861,7 +861,26 @@ import { recover } from "../restore.mjs";
 test("Reprise sur une base vierge avec pièce jointe et contrôle d’intégrité", async () => {
   const bytes = Buffer.from("justificatif de test"),
     hash = createHash("sha256").update(bytes).digest("hex");
-  const data = run(sale, {
+  const paid = run(sale, {
+    type: "pay",
+    date,
+    id: "1",
+    account: "521",
+    value: 1593,
+  });
+  const credited = run(paid, {
+    type: "credit",
+    date,
+    id: "1",
+    ht: 500,
+    source: "",
+    reason: "Retour",
+  });
+  const two = run(credited, {
+    type: "create",
+    profile: { ...issuer, ninea: "Z" },
+  });
+  const data = run(two, {
     type: "evidence",
     content: bytes.toString("base64"),
     item: {
@@ -879,8 +898,8 @@ test("Reprise sur une base vierge avec pièce jointe et contrôle d’intégrit�
       await seal(snapshot, async () => bytes.toString("base64"), secret)
     ).arrayBuffer(),
   );
-  const db = new PGlite(),
-    owner = crypto.randomUUID();
+  let db = new PGlite();
+  const owner = crypto.randomUUID();
   try {
     await db.exec(
       "create schema auth; create table auth.users(id uuid primary key); create role anon; create role authenticated; create role service_role bypassrls; grant usage on schema public to anon,authenticated,service_role;create table objects(hash text primary key,content bytea)",
@@ -918,9 +937,20 @@ test("Reprise sur une base vierge avec pièce jointe et contrôle d’intégrit�
     await assert.rejects(recover(damaged, secret, target));
     await assert.rejects(seal(snapshot, async () => "YQ==", secret));
     assert.deepEqual(await recover(archive, secret, target), {
-      dossiers: 1,
+      dossiers: 2,
       fichiers: 1,
     });
+    const dump = await db.dumpDataDir();
+    await db.close();
+    db = new PGlite({ loadDataDir: dump });
+    const restored = await target.read();
+    assert.deepEqual(restored, data);
+    assert.deepEqual(statements(restored[0], 2025), statements(data[0], 2025));
+    assert.equal(
+      run(restored, { ...issue, doc: { ...doc, id: "2" } })[0].docs.at(-1)
+        .number,
+      "FA-000002",
+    );
     assert.deepEqual(journal((await target.read())[0]), journal(data[0]));
     assert.deepEqual(Buffer.from(await target.get(hash)), bytes);
     await assert.rejects(recover(archive, secret, target), /Non vide/);
@@ -960,7 +990,76 @@ test("Ventes en attente de vérification, brouillons conservés et identité exa
   }
 });
 
-import { statements, cashRows, plan } from "../lib/books.ts";
+import { diff } from "../lib/audit.ts";
+test("Contrôles avant émission, modification et historique", () => {
+  for (const bad of [
+    { price: 0 },
+    { qty: 0.0001 },
+    { discount: 1.111 },
+    { price: 0.1 },
+  ]) {
+    const invalid = {
+      ...doc,
+      lines: [...doc.lines, { ...doc.lines[0], ...bad }],
+    };
+    assert.ok(invoiceChecks(start[0], invalid, date).some((x) => !x.done));
+    assert.throws(() => run(start, { ...issue, doc: invalid }));
+  }
+  const changed = run(sale, {
+    type: "edit",
+    profile: { ...issuer, regime: "CGU" },
+  });
+  assert.equal(changed[0].profile.invoicing, "pending");
+  assert.equal(changed[0].docs[0].issuer.regime, "TVA");
+  assert.throws(
+    () => run(changed, { ...issue, doc: { ...doc, id: "new" } }),
+    /Régime/,
+  );
+  assert.ok(diff(sale, changed).rows.some((x) => x.includes("TVA → CGU")));
+  assert.deepEqual(diff(sale, structuredClone(sale)).rows, []);
+  assert.ok(diff([], Array(210).fill({ name: "x" })).truncated);
+});
+test("Récépissés externes et avoirs", () => {
+  const invoice = run(
+    run(start, { type: "edit", profile: { ...issuer, invoicing: "external" } }),
+    issue,
+  );
+  const reference = invoice[0].docs[0].number;
+  assert.deepEqual(missingReceipts(invoice[0], "2025-01"), [reference]);
+  const received = run(invoice, {
+    type: "receipt",
+    stamp: { date, reference, receipt: " DEP " },
+  });
+  assert.throws(
+    () => run(received, { type: "void", id: "1", date, reason: "Retour" }),
+    /avoir/,
+  );
+  const corrected = run(received, {
+    type: "credit",
+    date,
+    id: "1",
+    ht: 500,
+    source: "",
+    reason: "Retour",
+  });
+  assert.equal(missingReceipts(corrected[0]).length, 1);
+  assert.throws(() =>
+    run(corrected, {
+      type: "receipt",
+      stamp: {
+        date,
+        reference: missingReceipts(corrected[0])[0],
+        receipt: "dep",
+      },
+    }),
+  );
+  for (const c of [invoice, received, corrected]) {
+    const f = statements(c[0], 2025);
+    for (const k of ["resultGap", "cashLedgerGap", "delta", "assetGap"])
+      assert.equal(f[k], 0, k);
+  }
+});
+import { missingReceipts, statements, cashRows, plan } from "../lib/books.ts";
 test("Répertoires indépendants, modification et suppression sans changer la facture", () => {
   const item = {
     id: "a",
