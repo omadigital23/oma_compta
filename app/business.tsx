@@ -1,5 +1,13 @@
 import { useState } from "react";
-import { annual, totals, sum, plan, type Doc, type Company } from "@/lib/books";
+import {
+  annual,
+  totals,
+  sum,
+  plan,
+  dueDate,
+  type Doc,
+  type Company,
+} from "@/lib/books";
 import {
   Editor,
   fresh,
@@ -291,7 +299,9 @@ export function Business({ c, page, save, visit }: Props) {
       <>
         <div className="bar">
           {find}
-          <button onClick={() => open(fresh(c, false))}>Créer · {kind}</button>
+          <button onClick={() => open(fresh(c, false, true))}>
+            Créer · {kind}
+          </button>
         </div>
         <section>
           <p>
@@ -365,7 +375,7 @@ export function Business({ c, page, save, visit }: Props) {
                                   number: "",
                                   id: newId,
                                   date: today(),
-                                  due: today(),
+                                  due: dueDate(today(), c.defaults?.days),
                                   serviceDate: undefined,
                                   note: [d.number, d.note]
                                     .filter(Boolean)

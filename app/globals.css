@@ -664,3 +664,11 @@ aside button svg {
     print-color-adjust: exact;
   }
 }
+.guide {
+  display: block;
+  color: #485e77;
+  font-size: 0.84rem;
+  font-weight: 400;
+  line-height: 1.45;
+  margin: 0.35rem 0 0.8rem;
+}

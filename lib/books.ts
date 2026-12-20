@@ -180,7 +180,31 @@ const statement = z.object({
     .min(1),
 });
 const reminder = z.object({ date, id: required, note: required });
+const defaults = z
+  .object({
+    days: z.int().min(0).max(365),
+    validity: z.int().min(0).max(365),
+    services: z
+      .array(
+        z.object({
+          label: required.max(160),
+          price: amount,
+          primary: z.boolean(),
+        }),
+      )
+      .max(100),
+  })
+  .refine(
+    (x) =>
+      x.services.filter((s) => s.primary).length <= 1 &&
+      new Set(
+        x.services.map((s) =>
+          s.label.trim().toLowerCase().replace(/\s+/g, " "),
+        ),
+      ).size === x.services.length,
+  );
 export const company = z.object({
+  defaults: defaults.optional(),
   contacts: z.array(contact).optional(),
   offers: z.array(offer).optional(),
   reminders: z.array(reminder).optional(),
@@ -659,6 +683,7 @@ export function cashRows(c: Company, account: string) {
     });
 }
 export const action = z.discriminatedUnion("type", [
+  z.object({ type: z.literal("defaults"), settings: defaults }),
   z.object({ type: z.literal("contact"), item: contact }),
   z.object({ type: z.literal("deleteContact"), id: required }),
   z.object({
@@ -736,6 +761,12 @@ export const action = z.discriminatedUnion("type", [
 ]);
 export type Action = z.infer<typeof action>;
 const normalize = (s: string) => s.trim().toLowerCase().replace(/\s+/g, " ");
+export function dueDate(day: string, days = 0) {
+  if (!day || !days) return day;
+  return new Date(Date.parse(day + "T00:00:00Z") + days * 86400000)
+    .toISOString()
+    .slice(0, 10);
+}
 export function nextDay(day: string) {
   return new Date(Date.parse(day + "T00:00:00Z") + 86400000)
     .toISOString()
@@ -2258,6 +2289,10 @@ export function apply(
     )
       throw Error("Choisissez une date valide dans une période ouverte.");
   };
+  if (a.type === "defaults") {
+    c.defaults = a.settings;
+    return result;
+  }
   if (a.type === "contact") {
     const x = a.item,
       old = c.contacts?.find((y) => y.id === x.id);
@@ -2319,7 +2354,7 @@ export function apply(
       const d = {
         ...o.doc,
         date: today,
-        due: today,
+        due: dueDate(today, c.defaults?.days),
         serviceDate: undefined,
         id: a.newId,
         note: [o.doc.number, o.doc.note].filter(Boolean).join("\n"),
@@ -2941,6 +2976,160 @@ export function apply(
   return result;
 }
 
+export function historyRows(c: Company, day: string) {
+  type Row = {
+    date: string;
+    kind: string;
+    ref: string;
+    name: string;
+    detail: string;
+    value?: number;
+    doc?: Doc;
+    offer?: Doc;
+    item?: { credit: string } | { payment: number };
+  };
+  const rows: Row[] = [];
+  for (const d of c.docs) {
+    const ref = d.number || "Brouillon",
+      name = d.party.name,
+      base = { name, ref, doc: d };
+    rows.push({
+      ...base,
+      date: d.date,
+      kind: d.purchase ? "Facture fournisseur" : "Facture client",
+      detail: [status(d, day), d.supplierRef].filter(Boolean).join(" · "),
+      value: totals(d).gross,
+    });
+    if (d.voidDate)
+      rows.push({
+        ...base,
+        date: d.voidDate,
+        kind: "Extourne de facture",
+        detail: d.voidReason ?? "",
+      });
+    d.payments.forEach((p, index) => {
+      const detail = "Compte " + p.account + (p.reversal ? " · Extourné" : "");
+      rows.push({
+        ...base,
+        date: p.date,
+        kind: d.purchase ? "Décaissement" : "Encaissement",
+        detail,
+        value: p.value,
+        item: p.reversal ? undefined : { payment: index },
+      });
+      if (p.reversal)
+        rows.push({
+          ...base,
+          date: p.reversal.date,
+          kind: "Extourne de règlement",
+          detail: p.reversal.reason,
+          value: p.value,
+        });
+    });
+    for (const x of d.credits ?? [])
+      rows.push({
+        ...base,
+        ref: x.number + " · " + ref,
+        date: x.date,
+        kind: "Avoir",
+        detail: x.reason,
+        value: x.ht + x.tax,
+        item: { credit: x.number },
+      });
+    for (const x of d.refunds ?? [])
+      rows.push({
+        ...base,
+        date: x.date,
+        kind: "Remboursement",
+        detail: x.reference,
+        value: x.value,
+      });
+  }
+  for (const o of c.offers ?? []) {
+    const d = o.doc;
+    rows.push({
+      date: d.date,
+      kind: o.kind,
+      name: d.party.name,
+      ref: d.number,
+      detail: o.cancelled
+        ? "Annulé"
+        : o.converted
+          ? "Converti"
+          : d.due < day
+            ? "Expiré"
+            : "En cours",
+      value: totals(d).gross,
+      offer: o.cancelled ? undefined : d,
+      doc: c.docs.find((x) => x.id === o.converted),
+    });
+  }
+  for (const r of c.reminders ?? []) {
+    const doc = c.docs.find((x) => x.id === r.id);
+    rows.push({
+      doc,
+      date: r.date,
+      kind: "Relance",
+      name: doc?.party.name ?? "",
+      ref: doc?.number ?? "",
+      detail: r.note,
+    });
+  }
+  for (const a of c.advances ?? [])
+    rows.push({
+      date: a.date,
+      kind: "Avance",
+      name: a.name,
+      ref: a.reference,
+      detail: "Compte " + a.account,
+      value: a.ht + a.tax,
+    });
+  for (const x of c.evidence ?? []) {
+    const doc = c.docs.find(
+      (d) =>
+        d.number && (d.number === x.reference || d.supplierRef === x.reference),
+    );
+    rows.push({
+      date: x.date,
+      kind: "Justificatif",
+      name: doc?.party.name ?? "",
+      ref: x.reference,
+      detail: x.file,
+      doc,
+    });
+  }
+  return rows.reverse().sort((a, b) => b.date.localeCompare(a.date));
+}
+export function filterRows(
+  rows: ReturnType<typeof historyRows>,
+  query: string,
+  kind: string,
+  from: string,
+  to: string,
+) {
+  const fold = (s: string) =>
+    normalize(s)
+      .normalize("NFD")
+      .replace(/[\u0300-\u036f]/g, "");
+  const term = fold(query);
+  return rows.filter(
+    (r) =>
+      (!kind || r.kind === kind) &&
+      (!from || r.date >= from) &&
+      (!to || r.date <= to) &&
+      fold(
+        [
+          r.name,
+          r.ref,
+          r.detail,
+          r.doc?.party.ninea,
+          r.item && "payment" in r.item
+            ? "RE-" + r.ref + "-" + String(r.item.payment + 1).padStart(2, "0")
+            : "",
+        ].join(" "),
+      ).includes(term),
+  );
+}
 export function status(d: Doc, day: string) {
   const t = totals(d);
   return !d.number

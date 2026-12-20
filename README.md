@@ -13,6 +13,12 @@ Le projet Supabase OMA Compta (Paris, kqgtpwphbeinefosszui) dispose déjà des d
 5. Vérifier le refus d’un second compte, la création d’un dossier, les brouillons, la validation, le PDF A4, le paiement partiel et le solde sur un autre appareil en préproduction. Contrôler le refus des modifications concurrentes et la persistance après reconnexion. Ne pas créer de factures de test en production.
 ## Utilisation
 
+Dans **Paramètres et sociétés → Délais et prestations habituelles**, définir les jours calendaires de paiement des nouvelles ventes et la durée de validité des offres. Zéro signifie le jour même. Après conversion, le brouillon prend le délai de paiement du dossier à partir du jour de conversion. Une date saisie manuellement reste prioritaire dans les limites de validité du document.
+
+Ajouter les prestations récurrentes avec leur prix unitaire en francs CFA, hors taxe pour un dossier TVA. Une seule prestation peut être proposée par défaut. Les autres se choisissent dans les lignes du document. Cliquer sur **Enregistrer les réglages** avant de quitter. Ces réglages restent propres à la société et ne modifient aucune pièce déjà enregistrée.
+
+Dans **Archives → Historique**, rechercher un tiers, un NINEA ou une référence, filtrer par type et par période (dates incluses). Les opérations sont classées par date de pièce et les statuts sont actualisés. Une facture et ses paiements apparaissent séparément, donc ne pas additionner les lignes pour obtenir le chiffre d’affaires. Cet écran présente les opérations conservées, sans reconstituer les modifications successives d’un brouillon supprimé.
+
 Le tableau de bord centralise les indicateurs du dossier. Dans Ventes, créer un client puis préparer un devis ou une pro forma. La conversion crée un brouillon à relire avant validation. Les relances se préparent à partir des échéances et l’utilisateur envoie le message depuis sa messagerie. Achats regroupe les fournisseurs et leurs factures.
 
 Dans Trésorerie, comparer les mouvements de banque avec le relevé CSV et contrôler chaque pointage. La caisse est consultable séparément. Comptabilité donne accès au journal, au grand livre, à la balance et au plan. Le classeur Excel exporté est un fichier de travail.

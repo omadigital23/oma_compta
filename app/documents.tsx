@@ -3,6 +3,7 @@ import type { Related } from "./invoice-pdf";
 import { useState } from "react";
 import {
   adjustments,
+  dueDate,
   net,
   totals,
   type Action,
@@ -41,12 +42,16 @@ export const today = () => new Date().toISOString().slice(0, 10);
 export const fr = (d: string) => d.split("-").reverse().join("/");
 export type Save = (action: Action) => Promise<boolean>;
 const blank = () => ({ label: "", qty: 1, price: 0, discount: 0 });
-export function fresh(c: Company, purchase: boolean): Doc {
+export function fresh(c: Company, purchase: boolean, offer = false): Doc {
+  const date = today(),
+    preset = purchase ? undefined : c.defaults?.services.find((s) => s.primary);
   return {
     id: crypto.randomUUID(),
     number: "",
-    date: today(),
-    due: today(),
+    date,
+    due: purchase
+      ? date
+      : dueDate(date, offer ? c.defaults?.validity : c.defaults?.days),
     party: { name: "", address: "", ninea: "" },
     supplierRef: "",
     issuer: c.profile,
@@ -54,7 +59,11 @@ export function fresh(c: Company, purchase: boolean): Doc {
     account: purchase ? "601" : "706",
     note: "",
     rate: c.profile.regime === "TVA" ? 18 : 0,
-    lines: [blank()],
+    lines: [
+      preset
+        ? { ...blank(), label: preset.label, price: preset.price }
+        : blank(),
+    ],
     payments: [],
   };
 }
@@ -79,6 +88,8 @@ export function Editor({
     rate: c.profile.regime === "TVA" ? initial.rate : 0,
   });
   const change = (values: Partial<Doc>) => set({ ...d, ...values });
+  const [manualDue, setManualDue] = useState(existing || d.purchase);
+  const days = (kind ? c.defaults?.validity : c.defaults?.days) ?? 0;
   const { ht, tax, gross } = totals(d);
   const parties = [
     ...new Map(
@@ -136,27 +147,34 @@ export function Editor({
         </button>
       </div>
       <div className="grid2">
-        <label>
-          {d.purchase ? "Fournisseur" : "Client"}
-          <input
-            required
-            list="contacts"
-            value={d.party.name}
-            onChange={(e) =>
-              change({
-                party: parties.find((p) => p.name === e.target.value) ?? {
-                  name: e.target.value,
-                  address: parties.some((p) => p.name === d.party.name)
-                    ? ""
-                    : d.party.address,
-                  ninea: parties.some((p) => p.name === d.party.name)
-                    ? ""
-                    : d.party.ninea,
-                },
-              })
-            }
-          />
-        </label>
+        <div>
+          <label>
+            {d.purchase ? "Fournisseur" : "Client"}
+            <input
+              required
+              aria-describedby="guide-contact"
+              list="contacts"
+              placeholder="Nom ou raison sociale"
+              value={d.party.name}
+              onChange={(e) =>
+                change({
+                  party: parties.find((p) => p.name === e.target.value) ?? {
+                    name: e.target.value,
+                    address: parties.some((p) => p.name === d.party.name)
+                      ? ""
+                      : d.party.address,
+                    ninea: parties.some((p) => p.name === d.party.name)
+                      ? ""
+                      : d.party.ninea,
+                  },
+                })
+              }
+            />
+          </label>
+          <small id="guide-contact" className="guide">
+            Sélectionnez un nom connu pour reprendre son adresse et son NINEA.
+          </small>
+        </div>
         <datalist id="contacts">
           {parties.map((p) => (
             <option key={p.name}>{p.name}</option>
@@ -167,6 +185,7 @@ export function Editor({
           <input
             required
             value={d.party.address}
+            placeholder="Rue, quartier et ville du tiers"
             onChange={(e) =>
               change({ party: { ...d.party, address: e.target.value } })
             }
@@ -176,6 +195,7 @@ export function Editor({
           NINEA du tiers (si applicable)
           <input
             value={d.party.ninea}
+            placeholder="Identifiant fiscal du tiers, si connu"
             onChange={(e) =>
               change({ party: { ...d.party, ninea: e.target.value } })
             }
@@ -224,23 +244,80 @@ export function Editor({
             onChange={(e) =>
               change({
                 date: e.target.value,
-                due: d.due < e.target.value ? e.target.value : d.due,
+                due: manualDue
+                  ? d.due < e.target.value
+                    ? e.target.value
+                    : d.due
+                  : dueDate(e.target.value, days),
               })
             }
           />
         </label>
-        <label>
-          {kind ? "Validité jusqu’au" : "Échéance"}
-          <input
-            required
-            min={d.date}
-            type="date"
-            value={d.due}
-            onChange={(e) => change({ due: e.target.value })}
-          />
-        </label>
+        <div>
+          <label>
+            {kind ? "Validité jusqu’au" : "Échéance"}
+            <input
+              required
+              min={d.date}
+              type="date"
+              aria-describedby="guide-due"
+              value={d.due}
+              onChange={(e) => {
+                setManualDue(true);
+                change({ due: e.target.value });
+              }}
+            />
+          </label>
+          <small id="guide-due" className="guide">
+            {manualDue
+              ? kind
+                ? "Dernier jour de validité de l’offre."
+                : "Date limite de paiement."
+              : days
+                ? "Calcul automatique à " +
+                  days +
+                  " jours calendaires. Date modifiable."
+                : "Même jour par défaut. Modifiable ici ou dans les paramètres."}
+          </small>
+        </div>
       </div>
       <h3>Lignes en francs CFA</h3>
+      <p className="guide">
+        Saisissez la quantité et le prix par unité {vat ? "hors taxe" : ""}. La
+        remise en % réduit uniquement la ligne concernée.
+      </p>
+      {!d.purchase && d.account === "706" && !!c.defaults?.services.length && (
+        <label>
+          Prestations habituelles
+          <select
+            value=""
+            onChange={(e) => {
+              const service = c.defaults?.services.find(
+                (s) => s.label === e.target.value,
+              );
+              if (!service) return;
+              const lines = [...d.lines],
+                pos = lines.findIndex(
+                  (l) =>
+                    !l.label.trim() && !l.price && l.qty === 1 && !l.discount,
+                );
+              lines[pos < 0 ? lines.length : pos] = {
+                ...blank(),
+                label: service.label,
+                price: service.price,
+              };
+              change({ lines });
+            }}
+          >
+            <option value="">Ajouter une prestation au document</option>
+            {c.defaults.services.map((s) => (
+              <option key={s.label} value={s.label}>
+                {s.label} · {money(s.price)}
+              </option>
+            ))}
+          </select>
+        </label>
+      )}
       {d.lines.map((l, i) => (
         <div className="line" key={i}>
           {(["label", "qty", "price", "discount"] as const).map((k, j) => (
@@ -297,18 +374,25 @@ export function Editor({
       </button>
       <div className="grid2 my-5">
         {vat && (
-          <label>
-            {d.purchase ? "TVA récupérable % (0 si saisie TTC)" : "TVA %"}
-            <input
-              type="number"
-              min="0"
-              max="100"
-              step=".01"
-              required
-              value={d.rate}
-              onChange={(e) => change({ rate: +e.target.value })}
-            />
-          </label>
+          <div>
+            <label>
+              {d.purchase ? "TVA récupérable % (0 si saisie TTC)" : "TVA %"}
+              <input
+                type="number"
+                min="0"
+                max="100"
+                step=".01"
+                required
+                aria-describedby="guide-tax"
+                value={d.rate}
+                onChange={(e) => change({ rate: +e.target.value })}
+              />
+            </label>
+            <small id="guide-tax" className="guide">
+              Le taux s’applique à toutes les lignes après remise. Vérifiez le
+              taux applicable avant validation.
+            </small>
+          </div>
         )}
         {!d.purchase && !d.rate && c.profile.regime !== "CGU" && (
           <label>
@@ -665,20 +749,35 @@ export function Detail({
                       max={today()}
                     />
                   </label>
-                  <label>
-                    Montant hors taxe
-                    <input
-                      name="ht"
-                      required
-                      type="number"
-                      min="1"
-                      max={ht - adj.creditedHT}
-                      defaultValue={ht - adj.creditedHT}
-                    />
-                  </label>
+                  <div>
+                    <label>
+                      {vat ? "Montant hors taxe" : "Montant à déduire"}
+                      <input
+                        name="ht"
+                        required
+                        type="number"
+                        min="1"
+                        max={ht - adj.creditedHT}
+                        aria-describedby="guide-credit"
+                        defaultValue={ht - adj.creditedHT}
+                      />
+                    </label>
+                    <small id="guide-credit" className="guide">
+                      Pour un avoir partiel, remplacez le montant proposé par
+                      celui de la réduction
+                      {vat
+                        ? " hors taxe. La TVA est recalculée automatiquement"
+                        : ""}
+                      .
+                    </small>
+                  </div>
                   <label>
                     Prestation ou article et motif
-                    <input name="reason" required />
+                    <input
+                      name="reason"
+                      required
+                      placeholder="Indiquez la ligne corrigée et la raison de la réduction"
+                    />
                   </label>
                   {d.purchase && (
                     <label>
@@ -823,17 +922,24 @@ export function Detail({
                   defaultValue={today()}
                 />
               </label>
-              <label>
-                Montant net versé
-                <input
-                  name="value"
-                  type="number"
-                  required
-                  min="1"
-                  max={left}
-                  defaultValue={left}
-                />
-              </label>
+              <div>
+                <label>
+                  Montant net versé
+                  <input
+                    name="value"
+                    type="number"
+                    required
+                    min="1"
+                    max={left}
+                    aria-describedby="guide-payment"
+                    defaultValue={left}
+                  />
+                </label>
+                <small id="guide-payment" className="guide">
+                  Le solde est proposé. En cas de paiement partiel, saisissez
+                  seulement la somme réellement versée, hors retenue.
+                </small>
+              </div>
               <label>
                 Trésorerie
                 <select name="account">

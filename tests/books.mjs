@@ -5,6 +5,9 @@ import { readFileSync } from "node:fs";
 import { PGlite } from "@electric-sql/pglite";
 import {
   apply,
+  dueDate,
+  filterRows,
+  historyRows,
   balance,
   journal,
   totals,
@@ -47,6 +50,99 @@ const run = (state, op) => apply(state, 0, op, date);
 const start = run([], { type: "create", profile: issuer });
 const issue = { type: "save", issue: true, doc };
 const sale = run(start, issue);
+test("Délais et catalogue par dossier, y compris lors des conversions", () => {
+  const settings = {
+    days: 30,
+    validity: 12,
+    services: [{ label: "Consultation", price: 5000, primary: true }],
+  };
+  const setup = { type: "defaults", settings };
+  const s = run([...sale, ...start], setup);
+  assert.equal(s[1].defaults, undefined);
+  assert.deepEqual(s[0].docs, sale[0].docs);
+  assert.equal(dueDate("2024-02-28", 1), "2024-02-29");
+  assert.equal(dueDate("2026-12-29", 5), "2027-01-03");
+  assert.equal(dueDate(date), date);
+  for (const kind of ["Devis", "Pro forma"]) {
+    const offers = run(run(start, setup), {
+      type: "offer",
+      kind,
+      doc: { ...doc, due: dueDate(date, 12) },
+    });
+    const converted = run(offers, {
+      type: "convert",
+      id: doc.id,
+      newId: "converted",
+    });
+    assert.equal(converted[0].docs[0].due, "2025-01-31");
+    assert.equal(converted[0].offers[0].doc.due, "2025-01-13");
+    assert.equal(
+      historyRows(converted[0], date).find((r) => r.kind === kind).doc.id,
+      "converted",
+    );
+  }
+  for (const bad of [
+    { days: 366 },
+    { validity: -1 },
+    {
+      services: [
+        ...settings.services,
+        { label: "consultation", price: 100, primary: false },
+      ],
+    },
+    {
+      services: [
+        ...settings.services,
+        { label: "Autre", price: 1, primary: true },
+      ],
+    },
+  ])
+    assert.throws(() =>
+      run(start, { ...setup, settings: { ...settings, ...bad } }),
+    );
+});
+test("Historique des paiements et avoirs, recherche et dates inclusives", () => {
+  const d = {
+    ...sale[0].docs[0],
+    party: { ...issuer, name: "École de Dakar" },
+    payments: [
+      { date, account: "521", value: 600 },
+      {
+        date: "2025-01-02",
+        account: "521",
+        value: 40,
+        reversal: { date: "2025-01-03", reason: "Erreur" },
+      },
+    ],
+    credits: [
+      {
+        date: "2025-01-04",
+        number: "AV-000001",
+        reason: "Rabais",
+        ht: 100,
+        tax: 18,
+        source: "",
+      },
+    ],
+  };
+  const rows = historyRows({ ...sale[0], docs: [d] }, "2025-01-05");
+  assert.equal(rows.length, 5);
+  assert.equal(rows[0].value, 118);
+  assert.equal(
+    filterRows(rows, "ecole", "Avoir", "2025-01-04", "2025-01-04").length,
+    1,
+  );
+  assert.equal(filterRows(rows, "Dakar", "Avoir", "", "2025-01-03").length, 0);
+  assert.equal(filterRows(rows, "RE-FA-000001-01", "", "", "")[0].value, 600);
+  assert.equal(
+    filterRows(rows, "", "Encaissement", "2025-01-02", "")[0].item,
+    undefined,
+  );
+  assert.equal(
+    filterRows(rows, "FA-000001", "Facture client", "", "")[0].doc.id,
+    doc.id,
+  );
+});
 test("Dossier vierge et brouillon sans écriture", () => {
   const draft = run(start, { ...issue, issue: false });
   assert.deepEqual(start[0].docs, []);

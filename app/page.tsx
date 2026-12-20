@@ -1,5 +1,6 @@
 "use client";
 import { Business } from "./business";
+import { Defaults, History } from "./workflow";
 import { Treasury } from "./treasury";
 import { AutoBackup } from "./automatic";
 import { Backup } from "./backup";
@@ -62,6 +63,7 @@ const menu = [
   "Plan comptable",
   "Grand livre",
   "Balance",
+  "Historique",
 ];
 const groups = [
   { label: "Tableau de bord", icon: LayoutDashboard, pages: [8] },
@@ -72,7 +74,7 @@ const groups = [
   { label: "Immobilisations", icon: ChartNoAxesCombined, pages: [3] },
   { label: "États financiers", icon: FileChartColumn, pages: [5] },
   { label: "Fiscalité", icon: ReceiptText, pages: [6] },
-  { label: "Archives", icon: ShieldCheck, pages: [7] },
+  { label: "Archives", icon: ShieldCheck, pages: [7, 21] },
   { label: "Paramètres et sociétés", icon: Building2, pages: [4] },
 ];
 type State = { companies: Company[]; revision: number };
@@ -500,6 +502,23 @@ export default function Page() {
               save={request}
             />
           )}
+          {c && page === 21 && (
+            <History
+              key={index}
+              c={c}
+              visit={(d) => {
+                go(d.purchase ? 1 : 0);
+                open(d);
+              }}
+            />
+          )}
+          {c && page === 4 && (
+            <Defaults
+              key={index + "-" + c.profile.ninea}
+              c={c}
+              save={request}
+            />
+          )}
           <AutoBackup
             state={state}
             fetchFile={fetchFile}
@@ -521,7 +540,9 @@ export default function Page() {
                         height={54}
                         alt="Logo SOJIF Consulting"
                       />
-                      <span>Logo et site SOJIF activés sur les nouvelles factures</span>
+                      <span>
+                        Logo et site SOJIF activés sur les nouvelles factures
+                      </span>
                     </div>
                   )}
                   <p>
