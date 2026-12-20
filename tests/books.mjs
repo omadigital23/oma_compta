@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { money } from "../lib/money.ts";
+import { setupChecks, series, invoiceChecks } from "../lib/start.ts";
 import { readFileSync } from "node:fs";
 import { PGlite } from "@electric-sql/pglite";
 import {
@@ -50,6 +51,67 @@ const run = (state, op) => apply(state, 0, op, date);
 const start = run([], { type: "create", profile: issuer });
 const issue = { type: "save", issue: true, doc };
 const sale = run(start, issue);
+test("Guide par dossier, siège incomplet, mode en attente et série de reprise", () => {
+  const c = start[0];
+  const partial = {
+    ...c,
+    profile: {
+      ...issuer,
+      address: "Dakar, Sénégal",
+      invoicing: "pending",
+      fiscalBasis: " ",
+    },
+  };
+  assert.deepEqual(
+    setupChecks(partial).map((x) => x.done),
+    [true, false, false, false],
+  );
+  assert.equal(
+    setupChecks(c).every((x) => x.done),
+    true,
+  );
+  assert.equal(series(c).canOpen, true);
+  assert.equal(series({ ...c, docs: [doc] }).canOpen, false);
+  assert.equal(
+    series({ ...c, opening: { date, firstInvoice: 47, items: [] } }).next,
+    "FA-000047",
+  );
+  assert.equal(series(sale[0]).issued, true);
+  assert.equal(series(sale[0]).next, "FA-000002");
+  assert.equal(
+    series({ ...c, docs: [{ ...sale[0].docs[0], purchase: true }] }).issued,
+    false,
+  );
+});
+test("Guide de saisie, champs manquants et exonération conditionnelle", () => {
+  const c = start[0];
+  assert.ok(invoiceChecks(c, doc, date).every((x) => x.done));
+  const incomplete = {
+    ...doc,
+    due: "2024-01-01",
+    rate: 0,
+    lines: [],
+    party: { ...issuer, address: "" },
+  };
+  assert.deepEqual(
+    invoiceChecks(c, incomplete, date).map((x) => x.done),
+    [false, false, false, false],
+  );
+  assert.equal(
+    invoiceChecks(c, { ...doc, rate: 0, exemption: "référence" }, date).every(
+      (x) => x.done,
+    ),
+    true,
+  );
+  assert.equal(
+    invoiceChecks(
+      { ...c, profile: { ...issuer, regime: "CGU" } },
+      { ...doc, rate: 0 },
+      date,
+    ).length,
+    3,
+  );
+});
 test("Délais et catalogue par dossier, y compris lors des conversions", () => {
   const settings = {
     days: 30,

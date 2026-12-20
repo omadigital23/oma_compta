@@ -1,5 +1,6 @@
 "use client";
 import { Business } from "./business";
+import { StartGuide } from "./start";
 import { Defaults, History } from "./workflow";
 import { Treasury } from "./treasury";
 import { AutoBackup } from "./automatic";
@@ -83,6 +84,21 @@ function status(d: Doc) {
 }
 export default function Page() {
   const [factor, challenge] = useState<string>();
+  const [guideTarget, targetGuide] = useState("");
+  useEffect(() => {
+    if (!guideTarget) return;
+    const panel = document.getElementById("initial-series");
+    if (guideTarget === "series" && panel instanceof HTMLDetailsElement)
+      panel.open = true;
+    const field =
+      guideTarget === "series"
+        ? panel?.querySelector("summary")
+        : document.querySelector<HTMLElement>(
+            `#company-profile [name="${guideTarget}"]`,
+          );
+    field?.focus({ preventScroll: true });
+    field?.scrollIntoView({ block: "center" });
+  }, [guideTarget]);
   const [useSojif, brandCompany] = useState(false);
   const [state, set] = useState<State>(),
     [busy, wait] = useState(false),
@@ -95,6 +111,7 @@ export default function Page() {
     [editing, edit] = useState(false);
   const group = groups.find((g) => g.pages.includes(page))!;
   function go(p: number) {
+    targetGuide("");
     show(p);
     open(undefined);
     search("");
@@ -187,6 +204,11 @@ export default function Page() {
         go(8);
       }
       if (action?.type === "edit") edit(false);
+      if (
+        guideTarget &&
+        (action?.type === "edit" || action?.type === "opening")
+      )
+        go(8);
       if (!data.companies.length) {
         go(4);
         if (credentials) brandCompany(true);
@@ -482,6 +504,28 @@ export default function Page() {
               </button>
             </div>
           )}
+          {c && page === 8 && (
+            <StartGuide
+              key={index}
+              c={c}
+              edit={(field) => {
+                go(4);
+                edit(true);
+                targetGuide(field);
+              }}
+              opening={() => {
+                go(5);
+                targetGuide("series");
+              }}
+              prepare={(draft) => {
+                go(0);
+                if (draft) open(draft);
+                else if (c.docs.some((d) => !d.purchase && !d.number))
+                  filterBy("Brouillon");
+                else open(fresh(c, false));
+              }}
+            />
+          )}
           {c && ((page >= 8 && page <= 14) || page === 18) && (
             <Business
               key={index + "-" + page}
@@ -611,6 +655,7 @@ export default function Page() {
                 </section>
               )}
               <form
+                id="company-profile"
                 key={
                   String(editing) + index + String(useSojif) + state.revision
                 }
@@ -751,6 +796,11 @@ export default function Page() {
                   />
                 </label>
                 <button>{editing ? "Enregistrer" : "Créer la société"}</button>
+                {guideTarget && editing && (
+                  <button className="soft" type="button" onClick={() => go(8)}>
+                    Retour au guide sans enregistrer
+                  </button>
+                )}
               </form>
             </>
           )}

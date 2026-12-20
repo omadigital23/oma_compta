@@ -447,7 +447,7 @@ export function Workspace({
         !c.entries.length &&
         !c.assets.length &&
         !c.advances?.length && (
-          <details className="hide">
+          <details className="hide" id="initial-series">
             <summary>Reprise initiale et numéro de départ</summary>
             <form
               onSubmit={submit(async (x) => {

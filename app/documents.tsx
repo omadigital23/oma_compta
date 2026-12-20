@@ -1,4 +1,6 @@
 import Image from "next/image";
+import { DraftGuide } from "./start";
+import { series, setupChecks } from "@/lib/start";
 import type { Related } from "./invoice-pdf";
 import { useState } from "react";
 import {
@@ -146,6 +148,9 @@ export function Editor({
           Retour
         </button>
       </div>
+      {!kind && !d.purchase && !series(c).issued && (
+        <DraftGuide c={c} d={d} day={today()} />
+      )}
       <div className="grid2">
         <div>
           <label>
@@ -480,13 +485,10 @@ export function Editor({
         </button>
         {kind ? (
           <p>Sans écriture comptable</p>
-        ) : !d.purchase &&
-          (!c.profile.invoicing ||
-            c.profile.invoicing === "pending" ||
-            !c.profile.fiscalBasis?.trim()) ? (
+        ) : !d.purchase && setupChecks(c).some((x) => !x.done) ? (
           <p>
             Validation en attente. Enregistrez votre brouillon, puis complétez
-            la vérification fiscale dans Sociétés.
+            la fiche dans Paramètres et sociétés.
           </p>
         ) : (
           <button value="issue">Valider et comptabiliser</button>
