@@ -7,7 +7,7 @@
     "build": "next build",
     "start": "next start",
     "lint": "eslint",
-    "test": "node --experimental-strip-types --test tests/activation.mjs tests/books.mjs"
+    "test": "node --experimental-strip-types --test tests/activation.mjs tests/books.mjs tests/server-backups.mjs"
   },
   "dependencies": {
     "@supabase/supabase-js": "^2.120.1",

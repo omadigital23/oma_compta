@@ -5,6 +5,7 @@ import { StartGuide } from "./start";
 import { Defaults, History } from "./workflow";
 import { Treasury } from "./treasury";
 import { AutoBackup } from "./automatic";
+import { ServerCopies } from "./server-copies";
 import { Backup } from "./backup";
 import { Security } from "./security";
 import Image from "next/image";
@@ -43,6 +44,8 @@ const auth =
         auth: { persistSession: false, detectSessionInUrl: false },
       }).auth
     : null;
+const backupToken = async () =>
+  (await auth?.getSession())?.data.session?.access_token;
 const menu = [
   "Factures",
   "Factures fournisseurs",
@@ -192,6 +195,10 @@ export default function Page() {
       }
       if (!res.ok) throw Error(data.message || "Enregistrement impossible.");
       setOwner(session.user.id);
+      if (data.backupWarning)
+        warn(
+          "Justificatif enregistré. Lancez une sauvegarde serveur dans Paramètres et sociétés pour compléter la copie.",
+        );
       set(data);
       if (!action || action.type === "removeEmpty") {
         choose(0);
@@ -573,6 +580,14 @@ export default function Page() {
               key={index + "-" + c.profile.ninea}
               c={c}
               save={request}
+            />
+          )}
+          {c && (page === 4 || page === 8) && (
+            <ServerCopies
+              key={owner + "-" + page + "-" + state.revision}
+              revision={state.revision}
+              token={backupToken}
+              setup={page === 8 ? () => go(4) : undefined}
             />
           )}
           <AutoBackup

@@ -42,6 +42,57 @@ Deno.serve(async (req: Request) => {
   if (access.error) return error("Contrôle d’accès indisponible.", 503);
   if (!access.data) return error("Accès refusé.", 403);
   const body = await req.json().catch(() => null);
+  const backup = (op: string, args: Record<string, unknown> = {}) =>
+    db.rpc("oma_backup", { p_owner: user.id, p_op: op, p_args: args });
+  const bucket = "oma-evidence";
+  const files = db.storage.from(bucket);
+  const view = (data: unknown) =>
+    Response.json(data, { headers: { "Cache-Control": "private, no-store" } });
+  if (body?.backup !== undefined) {
+    const input = z
+      .discriminatedUnion("op", [
+        z.object({ op: z.literal("list") }),
+        z.object({ op: z.literal("run") }),
+        z.object({
+          op: z.literal("settings"),
+          hours: z.literal([0, 1, 24, 168]),
+          keep: z.int().min(1).max(14),
+        }),
+        z.object({ op: z.literal("delete"), id: z.uuid() }),
+        z.object({ op: z.literal("read"), id: z.uuid() }),
+        z.object({
+          op: z.literal("file"),
+          id: z.uuid(),
+          hash: z.string().regex(/^[a-f0-9]{64}$/),
+        }),
+      ])
+      .safeParse(body.backup);
+    if (!input.success) return error("Commande de sauvegarde invalide.", 400);
+    const { op, ...args } = input.data;
+    if (op === "run") {
+      const list = await backup("list");
+      if (list.error) return error("Sauvegardes indisponibles.", 503);
+      for (const hash of list.data.missing.slice(0, 3)) {
+        const source = await files.download(user.id + "/" + hash);
+        if (!source.data)
+          return error("Justificatif source indisponible.", 409);
+        const bytes = new Uint8Array(await source.data.arrayBuffer());
+        let raw = "";
+        for (let i = 0; i < bytes.length; i += 8192)
+          raw += String.fromCharCode(...bytes.subarray(i, i + 8192));
+        const stored = await backup("file_put", { hash, data: btoa(raw) });
+        if (stored.error)
+          return error(
+            "Impossible de copier le justificatif. Vérifiez la capacité et le fichier.",
+            409,
+          );
+      }
+    }
+    const response = await backup(op, args);
+    if (response.error)
+      return error("Sauvegarde indisponible. Actualisez la liste.", 409);
+    return view(response.data);
+  }
   const current = await db
     .from("oma_books")
     .select("revision,companies")
@@ -52,8 +103,6 @@ Deno.serve(async (req: Request) => {
   if (current.error)
     return error("Base indisponible. Vérifiez le schéma et les accès.", 503);
   const state = current.data ?? { revision: 0, companies: [] };
-  const view = (data: unknown) =>
-    Response.json(data, { headers: { "Cache-Control": "private, no-store" } });
   if (body?.read === true) return view(state);
   if (body?.audit === true) {
     const query = () =>
@@ -96,8 +145,6 @@ Deno.serve(async (req: Request) => {
     if (list.error) return error("Journal indisponible.", 503);
     return view({ items: list.data.slice(0, 15), more: list.data.length > 15 });
   }
-  const bucket = "oma-evidence";
-  const files = db.storage.from(bucket);
   if (typeof body?.download === "string") {
     const hash = body.download;
     if (
@@ -183,5 +230,16 @@ Deno.serve(async (req: Request) => {
     return saved.error.code === "23505"
       ? conflict()
       : error("Enregistrement impossible.", 503);
+  if (op.type === "evidence") {
+    try {
+      const copied = await backup("file_put", {
+        hash: op.item.hash,
+        data: op.content,
+      });
+      if (copied.error) throw Error();
+    } catch {
+      return view({ ...next, backupWarning: true });
+    }
+  }
   return view(next);
 });
