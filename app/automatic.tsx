@@ -1,7 +1,10 @@
 import { useEffect, useState, useRef } from "react";
 import { backupMaterial, seal, unseal, type Snapshot } from "@/lib/backup";
 type Config = {
-  dir: FileSystemDirectoryHandle;
+  dir?: FileSystemDirectoryHandle;
+  internal?: boolean;
+  id?: string;
+  latestRevision?: number;
   secret: CryptoKey;
   remembered: boolean;
 };
@@ -9,15 +12,24 @@ type Folder = FileSystemDirectoryHandle & {
   queryPermission(o: { mode: "readwrite" }): Promise<PermissionState>;
   requestPermission(o: { mode: "readwrite" }): Promise<PermissionState>;
 };
-function preference(owner: string, value?: Config | null) {
-  return new Promise<Config | undefined>((resolve, reject) => {
+function preference<T extends Config | Blob = Config>(
+  owner: string,
+  value?: T | null,
+  guard?: { owner: string; id: string; revision?: number },
+) {
+  return new Promise<T | undefined>((resolve, reject) => {
     if (!owner) return reject();
     const req = indexedDB.open("sojif-copies", 1);
     req.onupgradeneeded = () => req.result.createObjectStore("folders");
-    req.onerror = req.onblocked = () => reject();
+    let cancelled = false;
+    req.onerror = req.onblocked = () => {
+      cancelled = true;
+      reject();
+    };
     req.onsuccess = () => {
       const db = req.result;
       try {
+        if (cancelled) return;
         const tx = db.transaction(
           "folders",
           value === undefined ? "readonly" : "readwrite",
@@ -25,7 +37,35 @@ function preference(owner: string, value?: Config | null) {
         tx.onabort = () => reject();
         const store = tx.objectStore("folders");
         const read = value === undefined ? store.get(owner) : undefined;
-        if (value === null) store.delete(owner);
+        if (guard) {
+          // Serialize writes with changes from other tabs of the same account.
+          const current = store.get(guard.owner);
+          current.onsuccess = () => {
+            const saved: Config | undefined = current.result;
+            if (!saved || saved.id !== guard.id) {
+              tx.abort();
+              return;
+            }
+            if (value === null) {
+              store.delete(owner);
+              return;
+            }
+            if (
+              !(value instanceof Blob) ||
+              !saved.internal ||
+              guard.revision === undefined ||
+              guard.revision < (saved.latestRevision ?? 0)
+            ) {
+              tx.abort();
+              return;
+            }
+            store.put(
+              { ...saved, latestRevision: guard.revision },
+              guard.owner,
+            );
+            store.put(value, owner);
+          };
+        } else if (value === null) store.delete(owner);
         else if (value) store.put(value, owner);
         tx.oncomplete = () => resolve(read?.result);
       } catch (e) {
@@ -35,6 +75,39 @@ function preference(owner: string, value?: Config | null) {
       }
     };
   });
+}
+async function remember(owner: string, saved: Config & { id: string }) {
+  await preference(owner, saved);
+  // Read through a new connection, just as on the next sign-in.
+  try {
+    const copy = await preference(owner);
+    if (
+      !copy ||
+      copy.id !== saved.id ||
+      copy.secret?.algorithm?.name !== "PBKDF2" ||
+      copy.secret.extractable ||
+      (!copy.internal &&
+        (!copy.dir || !saved.dir || !(await copy.dir.isSameEntry(saved.dir))))
+    )
+      throw Error();
+    return copy;
+  } catch (e) {
+    await preference(owner, null, { owner, id: saved.id }).catch(
+      () => undefined,
+    );
+    throw e;
+  }
+}
+async function allowed(dir?: FileSystemDirectoryHandle) {
+  try {
+    return (
+      !!dir &&
+      (await (dir as Folder).queryPermission({ mode: "readwrite" })) ===
+        "granted"
+    );
+  } catch {
+    return false;
+  }
 }
 export function AutoBackup({
   owner,
@@ -58,16 +131,17 @@ export function AutoBackup({
     [loading, load] = useState(true),
     [notice, info] = useState("");
   const active = useRef<Config | undefined>(undefined);
+  const [resumed, resume] = useState(false);
+  const localKey = owner + ":latest";
   useEffect(() => {
     let live = true;
     preference(owner)
       .then(async (saved) => {
         if (!saved || !live) return;
-        const allowed = await (saved.dir as Folder)
-          .queryPermission({ mode: "readwrite" })
-          .catch(() => "denied");
+        const ready = saved.internal || (await allowed(saved.dir));
         if (!live) return;
-        if (allowed === "granted") {
+        if (ready) {
+          resume(true);
           active.current = saved;
           configure(saved);
         } else hold(saved);
@@ -93,6 +167,7 @@ export function AutoBackup({
     notify("");
     try {
       if (waiting || config?.remembered) await preference(owner, null);
+      resume(false);
       hold(undefined);
       configure(undefined);
       info("");
@@ -115,21 +190,38 @@ export function AutoBackup({
         notify("Sauvegarde de la révision " + state.revision + " en cours…");
         const blob = await seal(state, fetchFile, config.secret);
         if (active.current !== config) return;
-        const target = await config.dir.getFileHandle(
-          "SOJIF-" +
-            new Date().toISOString().slice(0, 10) +
-            "-r" +
-            state.revision +
-            "-" +
-            crypto.randomUUID().slice(0, 8) +
-            ".sojif",
-          { create: true },
-        );
-        const writer = await target.createWritable();
-        await writer.write(blob);
-        await writer.close();
+        let file: Blob;
+        if (config.internal) {
+          await unseal(new Uint8Array(await blob.arrayBuffer()), config.secret);
+          if (active.current !== config) return;
+          if (!config.id) throw Error();
+          await preference(localKey, blob, {
+            owner,
+            id: config.id,
+            revision: state.revision,
+          });
+          const stored = await preference<Blob>(localKey);
+          if (!stored) throw Error();
+          file = stored;
+        } else {
+          if (!config.dir) throw Error();
+          const target = await config.dir.getFileHandle(
+            "SOJIF-" +
+              new Date().toISOString().slice(0, 10) +
+              "-r" +
+              state.revision +
+              "-" +
+              crypto.randomUUID().slice(0, 8) +
+              ".sojif",
+            { create: true },
+          );
+          const writer = await target.createWritable();
+          await writer.write(blob);
+          await writer.close();
+          file = await target.getFile();
+        }
         const checked = await unseal(
-          new Uint8Array(await (await target.getFile()).arrayBuffer()),
+          new Uint8Array(await file.arrayBuffer()),
           config.secret,
         );
         if (checked.revision !== state.revision) throw Error();
@@ -138,23 +230,35 @@ export function AutoBackup({
             "Sauvegarde automatique vérifiée · révision " + state.revision,
           );
       })
-      .catch(() =>
-        active.current !== config
-          ? undefined
-          : notify(
-              "Échec de la copie locale. Les données enregistrées sur le serveur sont conservées.",
-            ),
-      );
-  }, [state, fetchFile, config, retry]);
+      .catch(async () => {
+        if (active.current !== config) return;
+        if (
+          config.dir &&
+          !(await allowed(config.dir)) &&
+          active.current === config
+        ) {
+          active.current = undefined;
+          configure(undefined);
+          hold(config);
+          notify("");
+          return;
+        }
+        if (active.current === config)
+          notify(
+            "Échec de la copie locale. Les données enregistrées sur le serveur sont conservées.",
+          );
+      });
+  }, [state, fetchFile, config, retry, localKey, owner]);
   return (
     <div className="hide">
       {notice && <p role="alert">{notice}</p>}
       {waiting && (
         <div role="status">
-          Copies en pause. Accès requis au dossier {waiting.dir.name}.{" "}
+          Copies en pause. Accès requis au dossier {waiting.dir?.name}.{" "}
           <button
             disabled={loading}
             onClick={async () => {
+              load(true);
               try {
                 if (
                   (await (waiting.dir as Folder).requestPermission({
@@ -171,6 +275,8 @@ export function AutoBackup({
                 info(
                   "Accès refusé. Reconnectez le disque ou oubliez le dossier pour en choisir un autre.",
                 );
+              } finally {
+                load(false);
               }
             }}
           >
@@ -193,7 +299,16 @@ export function AutoBackup({
         )}
       {config && (
         <p role="status">
-          {message}
+          {message} ·{" "}
+          {config.internal
+            ? "Navigateur uniquement"
+            : "Dossier " + config.dir?.name}{" "}
+          ·{" "}
+          {config.remembered
+            ? resumed
+              ? "Configuration retrouvée à la connexion"
+              : "Configuration mémorisée et relue"
+            : "Cette session uniquement"}
           {message.startsWith("Échec") && (
             <button onClick={() => again((x) => x + 1)}>Réessayer</button>
           )}
@@ -214,15 +329,45 @@ export function AutoBackup({
           {config ? (
             <>
               <p>
-                {config.dir.name} ·{" "}
+                {config.internal
+                  ? "Dernière copie chiffrée dans ce navigateur"
+                  : config.dir?.name}{" "}
+                ·{" "}
                 {config.remembered
                   ? "Reprise automatique sur ce navigateur"
                   : "Cette session uniquement"}
               </p>
+              {config.internal && (
+                <button
+                  onClick={async () => {
+                    try {
+                      const data = await preference<Blob>(localKey);
+                      if (!data) throw Error();
+                      const checked = await unseal(
+                        new Uint8Array(await data.arrayBuffer()),
+                        config.secret,
+                      );
+                      const a = document.createElement("a");
+                      a.href = URL.createObjectURL(data);
+                      a.download = "SOJIF-r" + checked.revision + ".sojif";
+                      a.click();
+                      setTimeout(() => URL.revokeObjectURL(a.href), 30000);
+                    } catch {
+                      info(
+                        "Copie locale indisponible. Utilisez la sauvegarde manuelle.",
+                      );
+                    }
+                  }}
+                >
+                  Télécharger la dernière copie chiffrée
+                </button>
+              )}
               <button disabled={loading} onClick={stop}>
-                {config.remembered
-                  ? "Arrêter et oublier le dossier"
-                  : "Arrêter les copies"}
+                {config.internal
+                  ? "Arrêter et oublier la clé"
+                  : config.remembered
+                    ? "Arrêter et oublier le dossier"
+                    : "Arrêter les copies"}
               </button>
             </>
           ) : (
@@ -232,6 +377,14 @@ export function AutoBackup({
                 const form = e.currentTarget,
                   f = new FormData(form),
                   secret = String(f.get("secret"));
+                const internal =
+                  (e.nativeEvent as SubmitEvent).submitter?.getAttribute(
+                    "value",
+                  ) === "internal";
+                if (internal && !f.has("remember"))
+                  return notify(
+                    "Cochez la mémorisation sur cet appareil privé pour utiliser le stockage du navigateur.",
+                  );
                 if (secret !== f.get("repeat"))
                   return notify("Les phrases diffèrent.");
                 const browser = window as Window & {
@@ -239,30 +392,38 @@ export function AutoBackup({
                     mode: "readwrite";
                   }) => Promise<FileSystemDirectoryHandle>;
                 };
-                if (!browser.showDirectoryPicker)
+                if (!internal && !browser.showDirectoryPicker)
                   return notify(
-                    "Navigateur incompatible. Utilisez la sauvegarde manuelle ci-dessous.",
+                    "Ce navigateur ne propose pas de dossier. Essayez Chrome ou Edge, ou choisissez la copie dans le navigateur.",
                   );
                 load(true);
                 try {
-                  const dir = await browser.showDirectoryPicker({
-                    mode: "readwrite",
-                  });
-                  const saved = {
+                  const dir = internal
+                    ? undefined
+                    : await browser.showDirectoryPicker!({
+                        mode: "readwrite",
+                      });
+                  let saved: Config = {
                     dir,
+                    internal,
                     secret: await backupMaterial(secret),
                     remembered: f.has("remember"),
                   };
                   info("");
                   if (saved.remembered) {
                     try {
-                      await preference(owner, saved);
+                      saved = await remember(owner, {
+                        ...saved,
+                        id: crypto.randomUUID(),
+                      });
                     } catch {
-                      saved.remembered = false;
-                      info(
-                        "Mémorisation impossible. Copies actives pour cette session uniquement.",
+                      notify(
+                        "Mémorisation impossible. Aucune reprise confirmée. Essayez la copie dans le navigateur ou utilisez Chrome ou Edge hors navigation privée.",
                       );
+                      return;
                     }
+                    if (navigator.storage?.persist)
+                      void navigator.storage.persist().catch(() => false);
                   }
                   form.reset();
                   notify("Copies activées.");
@@ -299,6 +460,18 @@ export function AutoBackup({
                 appareil privé
               </label>
               <button disabled={loading}>Choisir le dossier et activer</button>
+              <details>
+                <summary>Si le dossier ne peut pas être mémorisé</summary>
+                <p>
+                  Seule la dernière copie chiffrée est conservée dans ce
+                  navigateur. Effacer les données du site ou perdre cet appareil
+                  la rend indisponible. Téléchargez régulièrement une copie sur
+                  un autre support.
+                </p>
+                <button disabled={loading} value="internal">
+                  Activer la copie dans ce navigateur
+                </button>
+              </details>
               <p role="status">{message}</p>
             </form>
           )}
