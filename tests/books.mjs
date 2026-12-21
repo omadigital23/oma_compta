@@ -1,4 +1,21 @@
 import test from "node:test";
+import {
+  backupMaterial,
+  seal as encryptCopy,
+  unseal as decryptCopy,
+} from "../lib/backup.ts";
+test("Clé locale clonée et restauration avec la phrase originale", async () => {
+  const phrase = crypto.randomUUID();
+  const saved = structuredClone(await backupMaterial(phrase));
+  assert.equal(saved.extractable, false);
+  const snapshot = { revision: 1, companies: [] };
+  const bytes = new Uint8Array(
+    await (await encryptCopy(snapshot, async () => "", saved)).arrayBuffer(),
+  );
+  for (const key of [phrase, saved])
+    assert.deepEqual(await decryptCopy(bytes, key), { ...snapshot, files: {} });
+  await assert.rejects(decryptCopy(bytes, crypto.randomUUID()));
+});
 import assert from "node:assert/strict";
 import { money } from "../lib/money.ts";
 import {

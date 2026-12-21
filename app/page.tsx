@@ -85,6 +85,7 @@ function status(d: Doc) {
 }
 export default function Page() {
   const [factor, challenge] = useState<string>();
+  const [owner, setOwner] = useState("");
   const [guideTarget, targetGuide] = useState("");
   useEffect(() => {
     if (!guideTarget) return;
@@ -169,8 +170,9 @@ export default function Page() {
           }
         }
       }
-      const token = (await auth.getSession()).data.session?.access_token;
-      if (!token) throw Error("Session expirée. Reconnectez-vous.");
+      const session = (await auth.getSession()).data.session;
+      if (!session) throw Error("Session expirée. Reconnectez-vous.");
+      const token = session.access_token;
       const res = await fetch("/api/books", {
         method: "POST",
         headers: {
@@ -189,6 +191,7 @@ export default function Page() {
         go(8);
       }
       if (!res.ok) throw Error(data.message || "Enregistrement impossible.");
+      setOwner(session.user.id);
       set(data);
       if (!action || action.type === "removeEmpty") {
         choose(0);
@@ -573,6 +576,8 @@ export default function Page() {
             />
           )}
           <AutoBackup
+            key={owner}
+            owner={owner}
             state={state}
             fetchFile={fetchFile}
             visible={page === 4}

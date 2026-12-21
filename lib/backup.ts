@@ -1,15 +1,22 @@
 import type { Company } from "./books";
 const encoder = new TextEncoder();
 const magic = encoder.encode("SOJIF02");
-async function key(password: string, salt: Uint8Array<ArrayBuffer>) {
+export async function backupMaterial(password: string) {
   if (password.length < 14) throw Error("Phrase de sauvegarde trop courte.");
-  const material = await crypto.subtle.importKey(
+  return crypto.subtle.importKey(
     "raw",
     encoder.encode(password),
     "PBKDF2",
     false,
     ["deriveKey"],
   );
+}
+async function key(
+  password: string | CryptoKey,
+  salt: Uint8Array<ArrayBuffer>,
+) {
+  const material =
+    typeof password === "string" ? await backupMaterial(password) : password;
   return crypto.subtle.deriveKey(
     { name: "PBKDF2", salt, iterations: 600000, hash: "SHA-256" },
     material,
@@ -44,7 +51,7 @@ export async function verifyFiles(snapshot: Snapshot) {
 export async function seal(
   state: Omit<Snapshot, "files">,
   fetchFile: (hash: string) => Promise<string>,
-  password: string,
+  password: string | CryptoKey,
 ) {
   const files: Record<string, string> = {};
   for (const c of state.companies)
@@ -66,7 +73,10 @@ export async function seal(
     type: "application/octet-stream",
   });
 }
-export async function unseal(bytes: Uint8Array<ArrayBuffer>, password: string) {
+export async function unseal(
+  bytes: Uint8Array<ArrayBuffer>,
+  password: string | CryptoKey,
+) {
   if (!magic.every((n, i) => bytes[i] === n)) throw Error("Format inconnu.");
   const raw = await crypto.subtle.decrypt(
     { name: "AES-GCM", iv: bytes.slice(23, 35), additionalData: magic },

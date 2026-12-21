@@ -1,12 +1,49 @@
 import { useEffect, useState, useRef } from "react";
-import { seal, unseal, type Snapshot } from "@/lib/backup";
-type Config = { dir: FileSystemDirectoryHandle; secret: string };
+import { backupMaterial, seal, unseal, type Snapshot } from "@/lib/backup";
+type Config = {
+  dir: FileSystemDirectoryHandle;
+  secret: CryptoKey;
+  remembered: boolean;
+};
+type Folder = FileSystemDirectoryHandle & {
+  queryPermission(o: { mode: "readwrite" }): Promise<PermissionState>;
+  requestPermission(o: { mode: "readwrite" }): Promise<PermissionState>;
+};
+function preference(owner: string, value?: Config | null) {
+  return new Promise<Config | undefined>((resolve, reject) => {
+    if (!owner) return reject();
+    const req = indexedDB.open("sojif-copies", 1);
+    req.onupgradeneeded = () => req.result.createObjectStore("folders");
+    req.onerror = req.onblocked = () => reject();
+    req.onsuccess = () => {
+      const db = req.result;
+      try {
+        const tx = db.transaction(
+          "folders",
+          value === undefined ? "readonly" : "readwrite",
+        );
+        tx.onabort = () => reject();
+        const store = tx.objectStore("folders");
+        const read = value === undefined ? store.get(owner) : undefined;
+        if (value === null) store.delete(owner);
+        else if (value) store.put(value, owner);
+        tx.oncomplete = () => resolve(read?.result);
+      } catch (e) {
+        reject(e);
+      } finally {
+        db.close();
+      }
+    };
+  });
+}
 export function AutoBackup({
+  owner,
   state,
   fetchFile,
   visible,
   setup,
 }: {
+  owner: string;
   state: Omit<Snapshot, "files">;
   fetchFile: (hash: string) => Promise<string>;
   visible: boolean;
@@ -17,6 +54,56 @@ export function AutoBackup({
     [retry, again] = useState(0);
   const queue = useRef(Promise.resolve()),
     last = useRef("");
+  const [waiting, hold] = useState<Config>(),
+    [loading, load] = useState(true),
+    [notice, info] = useState("");
+  const active = useRef<Config | undefined>(undefined);
+  useEffect(() => {
+    let live = true;
+    preference(owner)
+      .then(async (saved) => {
+        if (!saved || !live) return;
+        const allowed = await (saved.dir as Folder)
+          .queryPermission({ mode: "readwrite" })
+          .catch(() => "denied");
+        if (!live) return;
+        if (allowed === "granted") {
+          active.current = saved;
+          configure(saved);
+        } else hold(saved);
+      })
+      .catch(() => {
+        if (live)
+          info(
+            "Configuration locale inaccessible. Vérifiez les autorisations du navigateur.",
+          );
+      })
+      .finally(() => {
+        if (live) load(false);
+      });
+    return () => {
+      live = false;
+      active.current = undefined;
+    };
+  }, [owner]);
+  async function stop() {
+    load(true);
+    active.current = undefined;
+    last.current = "";
+    notify("");
+    try {
+      if (waiting || config?.remembered) await preference(owner, null);
+      hold(undefined);
+      configure(undefined);
+      info("");
+    } catch {
+      hold(config ?? waiting);
+      configure(undefined);
+      info("Impossible d’oublier ce dossier. Réessayez avant de quitter.");
+    } finally {
+      load(false);
+    }
+  }
   useEffect(() => {
     if (!config || !state.companies.length) return;
     const tag = state.revision + "-" + retry;
@@ -24,8 +111,10 @@ export function AutoBackup({
     last.current = tag;
     queue.current = queue.current
       .then(async () => {
+        if (active.current !== config) return;
         notify("Sauvegarde de la révision " + state.revision + " en cours…");
         const blob = await seal(state, fetchFile, config.secret);
+        if (active.current !== config) return;
         const target = await config.dir.getFileHandle(
           "SOJIF-" +
             new Date().toISOString().slice(0, 10) +
@@ -44,22 +133,64 @@ export function AutoBackup({
           config.secret,
         );
         if (checked.revision !== state.revision) throw Error();
-        notify("Sauvegarde automatique vérifiée · révision " + state.revision);
+        if (active.current === config)
+          notify(
+            "Sauvegarde automatique vérifiée · révision " + state.revision,
+          );
       })
       .catch(() =>
-        notify(
-          "Échec de la copie locale. Les données enregistrées sur le serveur sont conservées.",
-        ),
+        active.current !== config
+          ? undefined
+          : notify(
+              "Échec de la copie locale. Les données enregistrées sur le serveur sont conservées.",
+            ),
       );
   }, [state, fetchFile, config, retry]);
   return (
     <div className="hide">
-      {!config && (visible || setup) && state.companies.length > 0 && (
-        <p role="status">
-          Copie automatique locale inactive pour cette session.{" "}
-          {setup && <button onClick={setup}>Configurer les copies</button>}
-        </p>
+      {notice && <p role="alert">{notice}</p>}
+      {waiting && (
+        <div role="status">
+          Copies en pause. Accès requis au dossier {waiting.dir.name}.{" "}
+          <button
+            disabled={loading}
+            onClick={async () => {
+              try {
+                if (
+                  (await (waiting.dir as Folder).requestPermission({
+                    mode: "readwrite",
+                  })) !== "granted"
+                )
+                  throw Error();
+                active.current = waiting;
+                configure(waiting);
+                hold(undefined);
+                info("");
+                again((x) => x + 1);
+              } catch {
+                info(
+                  "Accès refusé. Reconnectez le disque ou oubliez le dossier pour en choisir un autre.",
+                );
+              }
+            }}
+          >
+            Réautoriser le dossier
+          </button>{" "}
+          <button disabled={loading} onClick={stop}>
+            Oublier le dossier
+          </button>
+        </div>
       )}
+      {!loading &&
+        !waiting &&
+        !config &&
+        (visible || setup) &&
+        state.companies.length > 0 && (
+          <p role="status">
+            Copie automatique locale inactive pour cette session.{" "}
+            {setup && <button onClick={setup}>Configurer les copies</button>}
+          </p>
+        )}
       {config && (
         <p role="status">
           {message}
@@ -68,25 +199,32 @@ export function AutoBackup({
           )}
         </p>
       )}
-      {visible && (
+      {visible && !waiting && (
         <details>
           <summary>Copies automatiques sur cet appareil</summary>
           <p>
             Avec Chrome ou Edge, choisissez un dossier privé, de préférence sur
             un disque externe. Chaque révision enregistrée dans cette session
             est chiffrée et relue. Laissez la page ouverte jusqu’à confirmation.
-            À réactiver après chaque connexion. Surveillez l’espace libre.
+            Surveillez l’espace libre. Sur un appareil privé, vous pouvez
+            mémoriser le dossier et la clé dans ce navigateur. Choisissez «
+            Toujours autoriser » si proposé. Conservez la phrase séparément pour
+            la restauration.
           </p>
           {config ? (
-            <button
-              onClick={() => {
-                configure(undefined);
-                last.current = "";
-                notify("");
-              }}
-            >
-              Arrêter les copies
-            </button>
+            <>
+              <p>
+                {config.dir.name} ·{" "}
+                {config.remembered
+                  ? "Reprise automatique sur ce navigateur"
+                  : "Cette session uniquement"}
+              </p>
+              <button disabled={loading} onClick={stop}>
+                {config.remembered
+                  ? "Arrêter et oublier le dossier"
+                  : "Arrêter les copies"}
+              </button>
+            </>
           ) : (
             <form
               onSubmit={async (e) => {
@@ -105,15 +243,35 @@ export function AutoBackup({
                   return notify(
                     "Navigateur incompatible. Utilisez la sauvegarde manuelle ci-dessous.",
                   );
+                load(true);
                 try {
                   const dir = await browser.showDirectoryPicker({
                     mode: "readwrite",
                   });
+                  const saved = {
+                    dir,
+                    secret: await backupMaterial(secret),
+                    remembered: f.has("remember"),
+                  };
+                  info("");
+                  if (saved.remembered) {
+                    try {
+                      await preference(owner, saved);
+                    } catch {
+                      saved.remembered = false;
+                      info(
+                        "Mémorisation impossible. Copies actives pour cette session uniquement.",
+                      );
+                    }
+                  }
                   form.reset();
-                  notify("Copie activée pour cette session.");
-                  configure({ dir, secret });
+                  notify("Copies activées.");
+                  active.current = saved;
+                  configure(saved);
                 } catch {
                   notify("Accès au dossier non accordé.");
+                } finally {
+                  load(false);
                 }
               }}
             >
@@ -136,7 +294,11 @@ export function AutoBackup({
                   autoComplete="new-password"
                 />
               </label>
-              <button>Choisir le dossier et activer</button>
+              <label>
+                <input type="checkbox" name="remember" /> Mémoriser sur cet
+                appareil privé
+              </label>
+              <button disabled={loading}>Choisir le dossier et activer</button>
               <p role="status">{message}</p>
             </form>
           )}
